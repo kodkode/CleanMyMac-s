@@ -228,7 +228,7 @@ public final class CleanupEngine: CheckupContributor, GroupScanner, @unchecked S
         var failures: [ItemFailure] = []
         var removedRows: [String] = []
         var plan: [(row: ScanItem, targets: [ScanItem])] = []
-        /// Simulator runtimes: removed with simctl after the files, never as files.
+        /// Simulator runtimes and devices: removed with simctl after the files, never as files.
         var runtimeRows: [ScanItem] = []
         for item in items {
             if Task.isCancelled { throw SpruceError.cancelled }
@@ -236,7 +236,7 @@ public final class CleanupEngine: CheckupContributor, GroupScanner, @unchecked S
                 failures.append(ItemFailure(itemID: item.id, title: item.title, reason: reason))
                 continue
             }
-            if item.metadata[CleanupMetadataKey.mode] == "simulatorRuntime" {
+            if ["simulatorRuntime", "simulatorDevice"].contains(item.metadata[CleanupMetadataKey.mode] ?? "") {
                 runtimeRows.append(item)
                 continue
             }
@@ -348,14 +348,18 @@ public final class CleanupEngine: CheckupContributor, GroupScanner, @unchecked S
             let simctl = await CleanupSystemProbe.simctlPath()
             for row in runtimeRows {
                 if Task.isCancelled { break }
-                guard let simctl, let identifier = row.metadata[CleanupMetadataKey.simulatorRuntime],
+                // A runtime goes with `simctl runtime delete`, a device with `simctl delete`.
+                let isDevice = row.metadata[CleanupMetadataKey.mode] == "simulatorDevice"
+                let key = isDevice ? CleanupMetadataKey.simulatorDevice : CleanupMetadataKey.simulatorRuntime
+                guard let simctl, let identifier = row.metadata[key],
                       CleanupSimulatorRuntimes.isValidIdentifier(identifier) else {
                     failures.append(ItemFailure(itemID: row.id, title: row.title,
                                                 reason: "Xcode's simctl tool isn't available"))
                     continue
                 }
                 progress(ScanProgress(fraction: nil, message: "Removing \(row.title)…"))
-                let result = await Shell.run(simctl, ["runtime", "delete", identifier], timeout: 300)
+                let arguments = isDevice ? ["delete", identifier] : ["runtime", "delete", identifier]
+                let result = await Shell.run(simctl, arguments, timeout: 300)
                 if result.status == 0 {
                     removedRows.append(row.id)
                     freed += row.size

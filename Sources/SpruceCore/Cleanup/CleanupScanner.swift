@@ -272,9 +272,13 @@ public struct CleanupScanner: Sendable {
         case .mailDownload:
             guard let d = mailDownloadDraft(rule, path: path, entry: entry) else { return nil }
             draft = d
+        case .simulatorDevice:
+            guard let d = simulatorDeviceDraft(rule, path: path, entry: entry) else { return nil }
+            draft = d
         default:
             let usage = measure(path, entry: entry, budget: rule.measureBudget)
-            if isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit) { return nil }
+            let recent = isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit)
+            if recent && !rule.listsRecentForReview { return nil }
             if usage.bytes <= 0 && rule.category != .trashBins { return nil }
             draft = CleanupRowDraft(
                 path: path, entry: entry, title: title,
@@ -283,8 +287,13 @@ public struct CleanupScanner: Sendable {
                 safety: rule.safety, selected: rule.defaultSelected, note: rule.note
             )
             if rule.analyzer == .derivedData { decorateDerivedData(&draft) }
+            if recent {
+                if draft.safety == .safe { draft.safety = .review }
+                draft.selected = false
+                draft.note = "Changed recently, so it isn't selected for you. " + draft.note
+            }
         }
-        draft.metadata[CleanupMetadataKey.mode] = "whole"
+        if draft.metadata[CleanupMetadataKey.mode] == nil { draft.metadata[CleanupMetadataKey.mode] = "whole" }
         if rule.addsPermanentZone { draft.metadata[CleanupMetadataKey.zone] = CleanupPaths.parent(path) }
         if rule.category == .trashBins {
             draft.metadata[CleanupMetadataKey.group] = "trashBins.startup"
@@ -574,9 +583,9 @@ public struct CleanupScanner: Sendable {
     /// filters after checking the folder is still the object that was scanned.
     public func expand(_ item: ScanItem) -> CleanupExpansion {
         let mode = item.metadata[CleanupMetadataKey.mode] ?? "whole"
-        if mode == "simulatorRuntime" {
-            // Never removed as files: the engine asks simctl to delete the runtime.
-            return CleanupExpansion(failure: "Simulator runtimes are removed with Xcode's simctl tool")
+        if mode == "simulatorRuntime" || mode == "simulatorDevice" {
+            // Never removed as files: the engine asks simctl to delete the runtime or device.
+            return CleanupExpansion(failure: "Simulators are removed with Xcode's simctl tool")
         }
         guard mode != "whole" else {
             // A quit-first file row keeps the floor too: skip it if it changed in the last

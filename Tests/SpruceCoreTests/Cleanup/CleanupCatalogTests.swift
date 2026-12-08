@@ -45,7 +45,9 @@ final class CleanupCatalogTests: XCTestCase {
         let context = CleanupContext(home: home, userTempDir: "/private/var/folders/ab/xyz/T",
                                      userCacheDir: "/private/var/folders/ab/xyz/C")
         for rule in CleanupCatalog.rules {
-            if rule.analyzer.producesInsightsOnly || rule.analyzer == .externalTrash || rule.analyzer == .mailStored {
+            // Simulated devices never reach FileRemover: simctl removes them.
+            if rule.analyzer.producesInsightsOnly || rule.analyzer == .externalTrash || rule.analyzer == .mailStored
+                || rule.analyzer == .simulatorDevice {
                 continue
             }
             for raw in rule.paths {
