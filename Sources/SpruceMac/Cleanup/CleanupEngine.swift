@@ -257,6 +257,7 @@ public final class CleanupEngine: CheckupContributor, GroupScanner, @unchecked S
         if plan.contains(where: { $0.row.metadata[CleanupMetadataKey.quitToClean] == "1" }) {
             var latest = context
             latest.runningBundleIDs = await CleanupSystemProbe.runningBundleIDs()
+            latest.quittableBundleIDs = await CleanupSystemProbe.quittableBundleIDs()
             let recheck = CleanupScanner(context: latest, settings: settings)
             plan.removeAll { entry in
                 guard entry.row.metadata[CleanupMetadataKey.quitToClean] == "1",

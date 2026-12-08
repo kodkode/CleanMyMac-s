@@ -263,8 +263,9 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         /// step asks to quit the app first, and the row is skipped if it stays open.
         /// While the app is open, and once it has quit, `minAge` shrinks to
         /// `CleanupScanner.quitFirstFloor`, since nothing is removed before it quits.
-        /// Applies only when every open app holding the row can be quit from the sheet
-        /// (not background-only); otherwise the row is treated as `skip`.
+        /// Applies only when every open app holding the row can be quit from the sheet;
+        /// a background-only process whose own data it is makes the row `skip`. The app's
+        /// background-only helpers don't hold the row at all (`CleanupScanner.holders`).
         case quitFirst
         /// The app being open doesn't matter (e.g. log files older than a week, which no
         /// app is still writing).

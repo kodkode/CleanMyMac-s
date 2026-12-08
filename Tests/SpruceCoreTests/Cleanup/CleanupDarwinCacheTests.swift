@@ -161,10 +161,12 @@ final class CleanupDarwinCacheTests: XCTestCase {
         XCTAssertTrue(row.isSelected)
         XCTAssertEqual(row.metadata[CleanupMetadataKey.quitToClean], "1")
 
-        // A helper that runs on its own (not quittable from the sheet): listed, not ticked.
+        // A background helper left running after the app quit doesn't keep the row in use.
         let (_, helper) = fx.scan(context(running: ["com.example.editor.helper"], quittable: []),
                                   sections: [.systemJunk])
-        XCTAssertFalse(try XCTUnwrap(rows(helper, rule: "caches.darwinApps").first).isSelected)
+        let idle = try XCTUnwrap(rows(helper, rule: "caches.darwinApps").first)
+        XCTAssertTrue(idle.isSelected)
+        XCTAssertNil(idle.metadata[CleanupMetadataKey.inUse])
     }
 
     func testAppleFolderRowsAreRefusedAtCleanTime() throws {

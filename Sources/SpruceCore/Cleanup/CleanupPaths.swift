@@ -310,6 +310,18 @@ public enum CleanupOwnership {
         running.contains { matches(owner: owner, bundleID: $0) }
     }
 
+    /// Whether the running `bundleID` is only a helper of `owner`'s app: its identifier
+    /// extends the owner's (`net.whatsapp.WhatsApp.ServiceExtension` for
+    /// `net.whatsapp.WhatsApp`), and it is neither the app itself nor a parent of it.
+    /// Extensions and agents like these stay alive, or are started by macOS, after the
+    /// app has quit.
+    public static func isHelper(bundleID: String, of owner: String) -> Bool {
+        let b = bundleID.lowercased()
+        let all = owners(in: owner).map { $0.lowercased() }
+        guard all.contains(where: { $0.split(separator: ".").count >= 2 && b.hasPrefix($0 + ".") }) else { return false }
+        return !all.contains { $0 == b || $0.hasPrefix(b + ".") }
+    }
+
     /// Owners of the given items that are currently running (for the "quit apps" prompt).
     public static func runningOwners(of items: [ScanItem], running: Set<String>) -> Set<String> {
         var result = Set<String>()
