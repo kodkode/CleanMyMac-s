@@ -546,20 +546,25 @@ final class CleanupScannerTests: XCTestCase {
         XCTAssertTrue(expansion.targets.isEmpty)
     }
 
-    func testCacheHeldOnlyByABackgroundHelperStaysUnchecked() throws {
-        // A background-only process can't be quit from the sheet, so its app's cache is
-        // left alone (the old behaviour) instead of being selected and never cleaned.
-        fx.file("Library/Caches/com.example.app/cache.bin", age: 2 * day)
-        let context = fx.context(running: ["com.example.app.agent"], quittable: [])
+    func testCacheOfABackgroundOnlyProcessStaysUnchecked() throws {
+        // A background-only process can't be quit from the sheet, so its own cache is
+        // left alone instead of being selected and never cleaned.
+        fx.file("Library/Caches/com.example.agent/cache.bin", age: 2 * day)
+        let context = fx.context(running: ["com.example.agent"], quittable: [])
         let (scanner, report) = fx.scan(context, sections: [.systemJunk])
-        let item = try XCTUnwrap(report.item(endingWith: "com.example.app"))
+        let item = try XCTUnwrap(report.item(endingWith: "com.example.agent"))
         XCTAssertFalse(item.isSelected)
         XCTAssertEqual(item.metadata[CleanupMetadataKey.inUse], "1")
         XCTAssertNil(item.metadata[CleanupMetadataKey.quitToClean])
         XCTAssertNotNil(scanner.blockingReason(for: item))
-        let (_, checkup) = fx.scan(fx.context(running: ["com.example.app.agent"], quittable: [], purpose: .checkup),
+        let (_, checkup) = fx.scan(fx.context(running: ["com.example.agent"], quittable: [], purpose: .checkup),
                                    sections: [.systemJunk])
-        XCTAssertNil(checkup.item(endingWith: "com.example.app"))
+        XCTAssertNil(checkup.item(endingWith: "com.example.agent"))
+
+        // So is the cache of one of its parts (the folder is named after a child of it).
+        fx.file("Library/Caches/com.example.agent.worker/cache.bin", age: 2 * day)
+        let (_, parts) = fx.scan(context, sections: [.systemJunk])
+        XCTAssertFalse(try XCTUnwrap(parts.item(endingWith: "com.example.agent.worker")).isSelected)
     }
 
     func testGroupContainerCachesOfOpenAppsStayUncheckedAndProtectedVendorsAreNeverOffered() throws {

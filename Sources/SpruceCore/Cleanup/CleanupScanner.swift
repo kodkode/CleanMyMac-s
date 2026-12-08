@@ -657,18 +657,33 @@ public struct CleanupScanner: Sendable {
 
     /// For rows of an open app under `RunningPolicy.quitFirst`, the age limit while the
     /// app is open and when cleaning after it quit: content written this recently stays,
-    /// as the app's extensions and helpers (which the running-app check can't see) may
-    /// still be writing it.
+    /// as the app's extensions and helpers (which don't block cleaning, see `holders`)
+    /// may still be writing it.
     public static let quitFirstFloor: TimeInterval = 5 * 60
 
     /// Whether `rule` quits `owner`'s app before cleaning: an app holding the row is open,
     /// and every open app holding it can be quit from the sheet (not background-only).
     func quitsOwnerFirst(rule: CleanupRule, owner: String?) -> Bool {
         guard rule.whileRunning == .quitFirst, let owner else { return false }
-        let holders = context.runningBundleIDs.filter { CleanupOwnership.matches(owner: owner, bundleID: $0) }
+        let holders = holders(of: owner)
         guard !holders.isEmpty else { return false }
         let quittable = context.quittableBundleIDs ?? context.runningBundleIDs
         return holders.allSatisfy { quittable.contains($0) }
+    }
+
+    /// The running apps that keep `owner`'s rows in use: the app itself, anything it is
+    /// part of, and its helpers that can be quit from the sheet. A background-only helper
+    /// (a notification or share extension, an update agent) doesn't count: macOS keeps
+    /// those alive, or starts them, after the app quit, and nothing here can quit them,
+    /// so they would block the app's rows for good. The rule's age limit still leaves
+    /// alone whatever such a helper wrote recently.
+    func holders(of owner: String) -> [String] {
+        let quittable = context.quittableBundleIDs
+        return context.runningBundleIDs.filter { id in
+            guard CleanupOwnership.matches(owner: owner, bundleID: id) else { return false }
+            if let quittable, !quittable.contains(id), CleanupOwnership.isHelper(bundleID: id, of: owner) { return false }
+            return true
+        }.sorted()
     }
 
     /// The age limit for a quit-first row (see `quitFirstFloor`).
@@ -703,10 +718,11 @@ public struct CleanupScanner: Sendable {
             return "\(displayName(for: running)) is open"
         case .ownerAtWildcard, .ownerFromFileName:
             // A shared folder (Firefox's channels) is in use when any of its apps is open.
-            guard let owner,
-                  let running = CleanupOwnership.owners(in: owner).first(where: {
-                      CleanupOwnership.isRunning(owner: $0, running: context.runningBundleIDs)
-                  })
+            guard let owner else { return nil }
+            let holders = holders(of: owner)
+            guard let running = CleanupOwnership.owners(in: owner).first(where: {
+                CleanupOwnership.isRunning(owner: $0, running: Set(holders))
+            })
             else { return nil }
             return "\(displayName(for: running)) is open"
         }

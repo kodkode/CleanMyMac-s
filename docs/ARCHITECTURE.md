@@ -292,7 +292,10 @@ follows the safety rules below.
    container caches, and the user cache folder's GPU shader caches, app folders and
    Safari Safe Browsing data are selected like CleanMyMac 5's and Clean / Run asks to
    quit the app first (`quitToClean`). That applies only when every open app holding the row can be
-   quit from the sheet (`CleanupContext.quittableBundleIDs`, not background-only). Such a
+   quit from the sheet (`CleanupContext.quittableBundleIDs`, not background-only). An app's
+   background-only helpers (notification and share extensions, update agents: an id that
+   extends the app's) never hold its rows, as macOS keeps them alive after the app quit
+   and nothing can quit them; the age limit covers what they write. Such a
    row's age limit shrinks to `CleanupScanner.quitFirstFloor` (5 minutes) while the app
    is open and when it is expanded after the app quit; the engine skips it while the app
    is open and re-checks running apps right before removing. Group-container caches stay
