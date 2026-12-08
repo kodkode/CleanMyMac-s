@@ -273,6 +273,9 @@ follows the safety rules below.
    (`simctl runtime delete <UUID>`, run from `xcode-select -p`, never through `xcrun`;
    identifiers are checked with `CleanupSimulatorRuntimes.isValidIdentifier`). They are
    listed only for Cleanup itself (not Checkup), unchecked, and blocked while a simulator runs.
+   Simulated devices (Xcode Junk › Simulators, `~/Library/Developer/CoreSimulator/Devices/<UDID>`)
+   follow the same route with `simctl delete <UDID>`, so CoreSimulator's device list stays
+   in step with what is on disk.
 2. **Default to Trash.** `DeletionMethod.remove` is only for regenerable data inside
    PathGuard's permanent zones (caches, logs, temp, trash contents, build products).
 3. **Pre-select only `safe` items.** `review` items are shown unchecked (exception:
