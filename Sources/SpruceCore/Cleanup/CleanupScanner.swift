@@ -406,11 +406,28 @@ public struct CleanupScanner: Sendable {
 
     // MARK: Children
 
-    /// Direct children of a folder that may be removed: not protected, ignored or claimed,
-    /// old enough, and kept together with their SQLite family.
+    /// How many levels below a row `CleanupRule.splitsRecentFolders` looks into. A folder
+    /// still busy that deep is left out whole.
+    static let splitDepthLimit = 8
+
+    /// What may be removed from a folder: its direct children that are not protected,
+    /// ignored or claimed, are old enough, and are kept together with their SQLite family.
+    ///
+    /// With `CleanupRule.splitsRecentFolders`, a subfolder that fails only the age test is
+    /// not dropped: the same selection is made inside it, so its older content still
+    /// counts and only what changed recently stays behind.
     func contentsChildren(_ rule: CleanupRule, index: Int, folder: String,
                           ageLimit: TimeInterval? = nil) -> [CleanupChild] {
-        guard let names = CleanupPaths.list(folder) else { return [] }
+        var found: [CleanupChild] = []
+        collectContents(rule, index: index, folder: folder, ageLimit: ageLimit, depth: 0,
+                        device: FileWalker.entry(at: folder)?.device, into: &found)
+        return found.sorted { $0.path < $1.path }
+    }
+
+    private func collectContents(_ rule: CleanupRule, index: Int, folder: String, ageLimit: TimeInterval?,
+                                 depth: Int, device: UInt64?, into found: inout [CleanupChild]) {
+        guard let names = CleanupPaths.list(folder) else { return }
+        let inGroupContainers = (folder as NSString).lastPathComponent.lowercased() == "group containers"
         struct Candidate {
             var name: String
             var child: CleanupChild
@@ -421,9 +438,11 @@ public struct CleanupScanner: Sendable {
             if isCancelled() { break }
             let path = CleanupPaths.child(of: folder, name)
             guard let entry = FileWalker.entry(at: path) else { continue }
-            var eligible = !CleanupPaths.matchesAny(name, rule.excludedNames) && !isBlocked(path)
+            var eligible = !CleanupPaths.matchesAny(name, rule.excludedNames)
             if eligible {
-                if territoryRelation(path, before: index) != .none || containsProtected(path) { eligible = false }
+                eligible = depth == 0
+                    ? !isBlocked(path) && territoryRelation(path, before: index) == .none && !containsProtected(path)
+                    : !isBlockedInsideCheckedFolder(path, name: name, isGroupContainer: inGroupContainers)
             }
             var child = CleanupChild(path: path, entry: entry, bytes: 0, files: 0, newest: entry.modified)
             if eligible {
@@ -433,6 +452,10 @@ public struct CleanupScanner: Sendable {
                 child.newest = usage.newest
                 if isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit) {
                     eligible = false
+                    if rule.splitsRecentFolders, depth < Self.splitDepthLimit, canSplit(entry, device: device) {
+                        collectContents(rule, index: index, folder: path, ageLimit: ageLimit, depth: depth + 1,
+                                        device: device, into: &found)
+                    }
                 }
             }
             candidates.append(Candidate(name: name, child: child, eligible: eligible))
@@ -441,10 +464,30 @@ public struct CleanupScanner: Sendable {
         for candidate in candidates {
             families[CleanupPaths.familyKey(candidate.name), default: []].append(candidate)
         }
-        return families.values
-            .filter { $0.allSatisfy(\.eligible) }
-            .flatMap { $0.map(\.child) }
-            .sorted { $0.path < $1.path }
+        for family in families.values where family.allSatisfy(\.eligible) {
+            found += family.map(\.child)
+        }
+    }
+
+    /// Whether a busy folder may be looked into: a plain folder on the row's own disk.
+    /// A bundle is kept or removed as one thing, and nothing mounted in a cache is entered.
+    private func canSplit(_ entry: FileEntry, device: UInt64?) -> Bool {
+        guard entry.isDirectory, !entry.isSymlink, entry.device == device else { return false }
+        return !FileWalker.packageExtensions.contains((entry.name as NSString).pathExtension.lowercased())
+    }
+
+    /// `isBlocked` for an entry directly inside a folder that already passed the checks of
+    /// a contents row (not blocked, no relation to an earlier rule, nothing protected
+    /// below it). A protected or claimed path pattern can't match the entry then: it would
+    /// have matched the folder, or been found below it. That leaves the entry's own name
+    /// (as a group container too, when the folder holds those) and the ignore list, which
+    /// keeps a busy folder of many thousand files quick to list.
+    private func isBlockedInsideCheckedFolder(_ path: String, name: String, isGroupContainer: Bool) -> Bool {
+        let lower = name.lowercased()
+        if protectedNames.contains(where: { CleanupPaths.matchComponent(lower, $0) }) { return true }
+        if isGroupContainer, let owner = CleanupOwnership.owner(forGroupContainer: name)?.lowercased(),
+           protectedNames.contains(where: { CleanupPaths.matchComponent(owner, $0) }) { return true }
+        return settings.isIgnored(path: path)
     }
 
     /// Regular files anywhere below a folder that may be removed (folders stay).

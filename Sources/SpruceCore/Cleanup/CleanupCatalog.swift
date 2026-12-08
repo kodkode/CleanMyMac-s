@@ -437,7 +437,7 @@ public enum CleanupCatalog {
                     note: "GPU shaders compiled for macOS services and apps. They're compiled again on first use."),
         CleanupRule(id: "caches.darwinApps", category: .systemCaches, title: "App Caches",
                     paths: ["$DARWIN_CACHE/*.*"], minAge: hour, gate: .ownerAtWildcard, whileRunning: .quitFirst,
-                    skippedNames: ["com.apple.*"],
+                    skippedNames: ["com.apple.*"], splitsRecentFolders: true,
                     note: "Data an app keeps in macOS's per-user cache folder. It's rebuilt as needed."),
         CleanupRule(id: "caches.system", category: .systemCaches, title: "System Caches",
                     paths: ["/Library/Caches/*"], needsAdmin: true, minAge: 7 * day, gate: .ownerAtWildcard,
@@ -447,18 +447,19 @@ public enum CleanupCatalog {
                     gate: .ownerAtWildcard, whileRunning: .quitFirst,
                     reviewNames: ["com.apple.Photos", "com.apple.photolibraryd", "com.apple.mediaanalysisd",
                                   "com.apple.photoanalysisd"],
-                    addsPermanentZone: true,
+                    addsPermanentZone: true, splitsRecentFolders: true,
                     note: "Cache of a sandboxed app, rebuilt as needed."),
         CleanupRule(id: "caches.groupContainers", category: .userCaches, title: "Shared App Caches",
                     paths: ["~/Library/Group Containers/*/Library/Caches"], needsFullDiskAccess: true, minAge: hour,
                     // Not quitFirst: extensions and helpers that share a group container
                     // keep writing after the app quits, and the running-app check can't see them.
                     gate: .ownerAtWildcard, reviewNames: ["*.com.apple.*", "group.com.apple.*", "com.apple.*"],
-                    addsPermanentZone: true,
+                    addsPermanentZone: true, splitsRecentFolders: true,
                     note: "Cache shared by a family of apps, rebuilt as needed."),
         CleanupRule(id: "caches.user", category: .userCaches, title: "App Caches",
                     paths: ["~/Library/Caches/*"], minAge: hour, gate: .ownerAtWildcard, whileRunning: .quitFirst,
                     reviewNames: ["com.apple.akd", "com.apple.photoanalysisd", "com.apple.mediaanalysisd"],
+                    splitsRecentFolders: true,
                     note: "Data this app keeps to load faster. It's rebuilt as needed."),
     ]
 

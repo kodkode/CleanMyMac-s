@@ -315,6 +315,12 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
     public var maxDepth: Int?
     /// Seconds allowed to measure one row before reporting a partial size.
     public var measureBudget: TimeInterval
+    /// Contents rows only. A subfolder holding something newer than `minAge` is looked
+    /// into rather than left out whole: what is older inside it is still counted and
+    /// removed, and only the recently changed files (with their SQLite families) stay.
+    /// For app caches, where one file being written must not hide the rest (a browser
+    /// keeps its whole cache in a single subfolder of its vendor folder).
+    public var splitsRecentFolders: Bool
     public var analyzer: Analyzer
     /// "Why is this here?" text.
     public var note: String
@@ -343,6 +349,7 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         ownFilesOnly: Bool = false,
         maxDepth: Int? = nil,
         measureBudget: TimeInterval = 20,
+        splitsRecentFolders: Bool = false,
         analyzer: Analyzer = .none,
         note: String
     ) {
@@ -369,6 +376,7 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         self.ownFilesOnly = ownFilesOnly
         self.maxDepth = maxDepth
         self.measureBudget = measureBudget
+        self.splitsRecentFolders = splitsRecentFolders
         self.analyzer = analyzer
         self.note = note
     }
