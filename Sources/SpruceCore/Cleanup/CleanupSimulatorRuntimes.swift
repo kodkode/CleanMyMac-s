@@ -81,6 +81,16 @@ public enum CleanupSimulatorRuntimes {
         return "Simulator"
     }
 
+    /// "com.apple.CoreSimulator.SimRuntime.iOS-17-5" → "iOS 17.5", as a simulated device's
+    /// `device.plist` names its system. Nil for anything shaped differently.
+    public static func systemName(runtimeIdentifier: String) -> String? {
+        guard let last = runtimeIdentifier.split(separator: ".").last else { return nil }
+        let parts = last.split(separator: "-")
+        guard parts.count >= 2, let name = parts.first, name.allSatisfy(\.isLetter),
+              parts.dropFirst().allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return nil }
+        return (name == "xrOS" ? "visionOS" : String(name)) + " " + parts.dropFirst().joined(separator: ".")
+    }
+
     private static func int64(_ value: Any?) -> Int64? {
         switch value {
         case let number as Int: return Int64(number)

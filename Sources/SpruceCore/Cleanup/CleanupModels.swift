@@ -235,6 +235,9 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         case derivedData
         /// Simulator runtimes from `CleanupContext.simulatorRuntimes` (removed with simctl).
         case simulatorRuntimes
+        /// A simulated device's folder (`CoreSimulator/Devices/<UDID>`), described by its
+        /// `device.plist`. Removed with `simctl delete`, never as files.
+        case simulatorDevice
         case mailStored
         case externalTrash
         // Insight-only analyzers:
@@ -315,6 +318,17 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
     public var maxDepth: Int?
     /// Seconds allowed to measure one row before reporting a partial size.
     public var measureBudget: TimeInterval
+    /// Contents rows only. A subfolder holding something newer than `minAge` is looked
+    /// into rather than left out whole: what is older inside it is still counted and
+    /// removed, and only the recently changed files (with their SQLite families) stay.
+    /// For app caches, where one file being written must not hide the rest (a browser
+    /// keeps its whole cache in a single subfolder of its vendor folder).
+    public var splitsRecentFolders: Bool
+    /// Each rows only. A row changed more recently than `minAge` is still listed, for
+    /// review and never selected, instead of being left out: the space it takes is real
+    /// (the Derived Data of the project you built this morning), and its gate still
+    /// keeps it from being removed while its tool runs.
+    public var listsRecentForReview: Bool
     public var analyzer: Analyzer
     /// "Why is this here?" text.
     public var note: String
@@ -343,6 +357,8 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         ownFilesOnly: Bool = false,
         maxDepth: Int? = nil,
         measureBudget: TimeInterval = 20,
+        splitsRecentFolders: Bool = false,
+        listsRecentForReview: Bool = false,
         analyzer: Analyzer = .none,
         note: String
     ) {
@@ -369,6 +385,8 @@ public struct CleanupRule: Sendable, Hashable, Identifiable {
         self.ownFilesOnly = ownFilesOnly
         self.maxDepth = maxDepth
         self.measureBudget = measureBudget
+        self.splitsRecentFolders = splitsRecentFolders
+        self.listsRecentForReview = listsRecentForReview
         self.analyzer = analyzer
         self.note = note
     }
@@ -621,7 +639,8 @@ public enum CleanupMetadataKey {
     public static let bundleID = "bundleID"
     /// Owner hint used by the running-app gate (may be a bundle id prefix).
     public static let owner = "owner"
-    /// "whole", "contents" or "files".
+    /// "whole", "contents" or "files"; "simulatorRuntime" and "simulatorDevice" rows are
+    /// removed with simctl.
     public static let mode = "mode"
     /// Permanent-removal zone for this row (regenerable folder).
     public static let zone = "zone"
@@ -641,4 +660,6 @@ public enum CleanupMetadataKey {
     public static let trashBin = "trashBin"
     /// The simctl identifier of a simulator runtime row (mode "simulatorRuntime").
     public static let simulatorRuntime = "simulatorRuntime"
+    /// The UDID of a simulated device row (mode "simulatorDevice").
+    public static let simulatorDevice = "simulatorDevice"
 }

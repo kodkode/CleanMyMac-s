@@ -372,6 +372,29 @@ extension CleanupScanner {
         }
     }
 
+    /// A simulated device, from its folder (named after its UDID) and `device.plist`.
+    /// Folders CoreSimulator doesn't describe are left alone: simctl couldn't remove them.
+    func simulatorDeviceDraft(_ rule: CleanupRule, path: String, entry: FileEntry) -> CleanupRowDraft? {
+        let udid = entry.name
+        guard entry.isDirectory, udid.count == 36, CleanupSimulatorRuntimes.isValidIdentifier(udid),
+              let info = Self.readPlistDictionary(path + "/device.plist") else { return nil }
+        if let recorded = info["UDID"] as? String, recorded.lowercased() != udid.lowercased() { return nil }
+        if (info["isDeleted"] as? Bool) == true { return nil }
+        let usage = measure(path, entry: entry, budget: rule.measureBudget)
+        guard usage.bytes > 0 else { return nil }
+        let name = (info["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Simulator"
+        let system = (info["runtime"] as? String).flatMap(CleanupSimulatorRuntimes.systemName(runtimeIdentifier:))
+        var draft = CleanupRowDraft(
+            path: path, entry: entry, title: system.map { "\(name) (\($0))" } ?? name,
+            subtitle: "Simulator · its apps and data",
+            size: usage.bytes, count: 1, modified: usage.newest, lastUsed: nil,
+            safety: .review, selected: false, note: rule.note
+        )
+        draft.metadata[CleanupMetadataKey.mode] = "simulatorDevice"
+        draft.metadata[CleanupMetadataKey.simulatorDevice] = udid
+        return draft
+    }
+
     /// Keeps the newest entry of every folder unselected (Device Support, docs cache).
     func keepNewest(_ items: inout [ScanItem]) {
         var byParent: [String: [Int]] = [:]

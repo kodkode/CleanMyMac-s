@@ -272,9 +272,13 @@ public struct CleanupScanner: Sendable {
         case .mailDownload:
             guard let d = mailDownloadDraft(rule, path: path, entry: entry) else { return nil }
             draft = d
+        case .simulatorDevice:
+            guard let d = simulatorDeviceDraft(rule, path: path, entry: entry) else { return nil }
+            draft = d
         default:
             let usage = measure(path, entry: entry, budget: rule.measureBudget)
-            if isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit) { return nil }
+            let recent = isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit)
+            if recent && !rule.listsRecentForReview { return nil }
             if usage.bytes <= 0 && rule.category != .trashBins { return nil }
             draft = CleanupRowDraft(
                 path: path, entry: entry, title: title,
@@ -283,8 +287,13 @@ public struct CleanupScanner: Sendable {
                 safety: rule.safety, selected: rule.defaultSelected, note: rule.note
             )
             if rule.analyzer == .derivedData { decorateDerivedData(&draft) }
+            if recent {
+                if draft.safety == .safe { draft.safety = .review }
+                draft.selected = false
+                draft.note = "Changed recently, so it isn't selected for you. " + draft.note
+            }
         }
-        draft.metadata[CleanupMetadataKey.mode] = "whole"
+        if draft.metadata[CleanupMetadataKey.mode] == nil { draft.metadata[CleanupMetadataKey.mode] = "whole" }
         if rule.addsPermanentZone { draft.metadata[CleanupMetadataKey.zone] = CleanupPaths.parent(path) }
         if rule.category == .trashBins {
             draft.metadata[CleanupMetadataKey.group] = "trashBins.startup"
@@ -406,11 +415,28 @@ public struct CleanupScanner: Sendable {
 
     // MARK: Children
 
-    /// Direct children of a folder that may be removed: not protected, ignored or claimed,
-    /// old enough, and kept together with their SQLite family.
+    /// How many levels below a row `CleanupRule.splitsRecentFolders` looks into. A folder
+    /// still busy that deep is left out whole.
+    static let splitDepthLimit = 8
+
+    /// What may be removed from a folder: its direct children that are not protected,
+    /// ignored or claimed, are old enough, and are kept together with their SQLite family.
+    ///
+    /// With `CleanupRule.splitsRecentFolders`, a subfolder that fails only the age test is
+    /// not dropped: the same selection is made inside it, so its older content still
+    /// counts and only what changed recently stays behind.
     func contentsChildren(_ rule: CleanupRule, index: Int, folder: String,
                           ageLimit: TimeInterval? = nil) -> [CleanupChild] {
-        guard let names = CleanupPaths.list(folder) else { return [] }
+        var found: [CleanupChild] = []
+        collectContents(rule, index: index, folder: folder, ageLimit: ageLimit, depth: 0,
+                        device: FileWalker.entry(at: folder)?.device, into: &found)
+        return found.sorted { $0.path < $1.path }
+    }
+
+    private func collectContents(_ rule: CleanupRule, index: Int, folder: String, ageLimit: TimeInterval?,
+                                 depth: Int, device: UInt64?, into found: inout [CleanupChild]) {
+        guard let names = CleanupPaths.list(folder) else { return }
+        let inGroupContainers = (folder as NSString).lastPathComponent.lowercased() == "group containers"
         struct Candidate {
             var name: String
             var child: CleanupChild
@@ -421,9 +447,11 @@ public struct CleanupScanner: Sendable {
             if isCancelled() { break }
             let path = CleanupPaths.child(of: folder, name)
             guard let entry = FileWalker.entry(at: path) else { continue }
-            var eligible = !CleanupPaths.matchesAny(name, rule.excludedNames) && !isBlocked(path)
+            var eligible = !CleanupPaths.matchesAny(name, rule.excludedNames)
             if eligible {
-                if territoryRelation(path, before: index) != .none || containsProtected(path) { eligible = false }
+                eligible = depth == 0
+                    ? !isBlocked(path) && territoryRelation(path, before: index) == .none && !containsProtected(path)
+                    : !isBlockedInsideCheckedFolder(path, name: name, isGroupContainer: inGroupContainers)
             }
             var child = CleanupChild(path: path, entry: entry, bytes: 0, files: 0, newest: entry.modified)
             if eligible {
@@ -433,6 +461,10 @@ public struct CleanupScanner: Sendable {
                 child.newest = usage.newest
                 if isRecent(newest: usage.newest, newestAccess: usage.newestAccess, rule: rule, limit: ageLimit) {
                     eligible = false
+                    if rule.splitsRecentFolders, depth < Self.splitDepthLimit, canSplit(entry, device: device) {
+                        collectContents(rule, index: index, folder: path, ageLimit: ageLimit, depth: depth + 1,
+                                        device: device, into: &found)
+                    }
                 }
             }
             candidates.append(Candidate(name: name, child: child, eligible: eligible))
@@ -441,10 +473,30 @@ public struct CleanupScanner: Sendable {
         for candidate in candidates {
             families[CleanupPaths.familyKey(candidate.name), default: []].append(candidate)
         }
-        return families.values
-            .filter { $0.allSatisfy(\.eligible) }
-            .flatMap { $0.map(\.child) }
-            .sorted { $0.path < $1.path }
+        for family in families.values where family.allSatisfy(\.eligible) {
+            found += family.map(\.child)
+        }
+    }
+
+    /// Whether a busy folder may be looked into: a plain folder on the row's own disk.
+    /// A bundle is kept or removed as one thing, and nothing mounted in a cache is entered.
+    private func canSplit(_ entry: FileEntry, device: UInt64?) -> Bool {
+        guard entry.isDirectory, !entry.isSymlink, entry.device == device else { return false }
+        return !FileWalker.packageExtensions.contains((entry.name as NSString).pathExtension.lowercased())
+    }
+
+    /// `isBlocked` for an entry directly inside a folder that already passed the checks of
+    /// a contents row (not blocked, no relation to an earlier rule, nothing protected
+    /// below it). A protected or claimed path pattern can't match the entry then: it would
+    /// have matched the folder, or been found below it. That leaves the entry's own name
+    /// (as a group container too, when the folder holds those) and the ignore list, which
+    /// keeps a busy folder of many thousand files quick to list.
+    private func isBlockedInsideCheckedFolder(_ path: String, name: String, isGroupContainer: Bool) -> Bool {
+        let lower = name.lowercased()
+        if protectedNames.contains(where: { CleanupPaths.matchComponent(lower, $0) }) { return true }
+        if isGroupContainer, let owner = CleanupOwnership.owner(forGroupContainer: name)?.lowercased(),
+           protectedNames.contains(where: { CleanupPaths.matchComponent(owner, $0) }) { return true }
+        return settings.isIgnored(path: path)
     }
 
     /// Regular files anywhere below a folder that may be removed (folders stay).
@@ -531,9 +583,9 @@ public struct CleanupScanner: Sendable {
     /// filters after checking the folder is still the object that was scanned.
     public func expand(_ item: ScanItem) -> CleanupExpansion {
         let mode = item.metadata[CleanupMetadataKey.mode] ?? "whole"
-        if mode == "simulatorRuntime" {
-            // Never removed as files: the engine asks simctl to delete the runtime.
-            return CleanupExpansion(failure: "Simulator runtimes are removed with Xcode's simctl tool")
+        if mode == "simulatorRuntime" || mode == "simulatorDevice" {
+            // Never removed as files: the engine asks simctl to delete the runtime or device.
+            return CleanupExpansion(failure: "Simulators are removed with Xcode's simctl tool")
         }
         guard mode != "whole" else {
             // A quit-first file row keeps the floor too: skip it if it changed in the last
