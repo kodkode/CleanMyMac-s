@@ -96,7 +96,8 @@ final class ScanFlowModel {
     /// Runs the given items, or the current selection when nil.
     func run(_ items: [ScanItem]? = nil) {
         let targets = items ?? selectedItems
-        guard !targets.isEmpty else { return }
+        // A second request while one is in flight would cancel it half-way and start over.
+        guard !targets.isEmpty, phase != .running else { return }
         task?.cancel()
         phase = .running
         progress = ScanProgress(fraction: 0, message: "Working…")

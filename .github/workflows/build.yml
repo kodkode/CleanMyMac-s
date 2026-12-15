@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The build only reads the repository; the token gets nothing more.
+permissions:
+  contents: read
+
 defaults:
   run:
     shell: bash   # implies -eo pipefail, so `| tee` cannot mask a failed build

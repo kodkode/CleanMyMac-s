@@ -144,12 +144,12 @@ final class ProtectionToolMappingTests: XCTestCase {
 
     // MARK: Real-time
 
-    func testLaunchWatchReportsOnlyNewThirdPartyPlists() {
+    func testLaunchWatchReportsNewPlistsIncludingAppleLookalikes() {
         let added = ProtectionLaunchWatch.addedItems(
             previous: ["com.vendor.updater.plist"],
             current: ["com.vendor.updater.plist", "com.apple.thing.plist", ".hidden.plist", "com.evil.agent.plist",
                       "notes.txt", "Com.Apple.Other.plist"])
-        XCTAssertEqual(added, ["com.evil.agent.plist"])
+        XCTAssertEqual(added, ["Com.Apple.Other.plist", "com.apple.thing.plist", "com.evil.agent.plist"])
     }
 
     func testRealtimeEventText() {

@@ -306,7 +306,9 @@ public final class CleanupEngine: CheckupContributor, GroupScanner, @unchecked S
 
         // Unload broken launch agents before their plists move to the Trash.
         let uid = getuid()
-        for item in launchItems where FileRemover.shared.wouldAttempt(item, options: [.allowAppBundles, .allowLaunchItems]) {
+        // Asked of the same remover, with the same options and ignore list, that will
+        // handle the plist: a job is only stopped when its file is really going.
+        for item in launchItems where remover.wouldAttempt(item, options: [.allowLaunchItems], settings: settings) {
             guard let path = item.url?.path else { continue }
             _ = await Shell.run("/bin/launchctl", ["bootout", "gui/\(uid)", path], timeout: 10)
         }

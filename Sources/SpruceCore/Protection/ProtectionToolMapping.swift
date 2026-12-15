@@ -250,12 +250,13 @@ public enum ProtectionCheckupSummary {
 // MARK: - Real-time protection
 
 public enum ProtectionLaunchWatch {
-    /// Startup-item file names that appeared since `previous`: third-party property lists
-    /// only (Apple's own jobs and hidden files are ignored).
+    /// Startup-item file names that appeared since `previous`: property lists only (hidden
+    /// files are ignored). A `com.apple.*` name is reported like any other: macOS keeps
+    /// its own jobs under `/System`, so that name in a watched folder is exactly what an
+    /// impostor would pick.
     public static func addedItems(previous: Set<String>, current: Set<String>) -> [String] {
         current.subtracting(previous).filter { name in
-            let lower = name.lowercased()
-            return lower.hasSuffix(".plist") && !name.hasPrefix(".") && !lower.hasPrefix("com.apple.")
+            name.lowercased().hasSuffix(".plist") && !name.hasPrefix(".")
         }
         .sorted()
     }

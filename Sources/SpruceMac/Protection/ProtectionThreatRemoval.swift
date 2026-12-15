@@ -202,8 +202,9 @@ extension ProtectionEngine {
         if !cronPlans.isEmpty {
             progress(ScanProgress(fraction: 0.94, message: "Updating your scheduled jobs…"))
             let lines = Set(cronPlans.compactMap(\.cronLine))
-            if let current = await Self.readCrontab() {
-                let updated = ProtectionCron.removing(lines, from: current)
+            let listing = await Shell.run("/usr/bin/crontab", ["-l"], timeout: 10)
+            if listing.status == 0 {
+                let updated = ProtectionCron.removing(lines, from: listing.stdout)
                 let result = await ProtectionMac.run("/usr/bin/crontab", ["-"], input: Data(updated.utf8))
                 if result.status == 0 {
                     removed.append(contentsOf: cronPlans.map(\.itemID))
@@ -216,9 +217,16 @@ extension ProtectionEngine {
                         failures.append(ItemFailure(itemID: plan.itemID, title: plan.title, reason: reason))
                     }
                 }
-            } else {
+            } else if ProtectionCron.isEmptyCrontabMessage(listing.stderr + listing.stdout) {
                 // No crontab any more: the jobs are already gone.
                 removed.append(contentsOf: cronPlans.map(\.itemID))
+            } else {
+                // Unreadable (timed out, denied…) is not the same as empty: the job may
+                // still be installed, so it is never reported as removed.
+                for plan in cronPlans {
+                    failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
+                                                reason: "Your crontab couldn't be read, so this job may still be installed."))
+                }
             }
         }
 
