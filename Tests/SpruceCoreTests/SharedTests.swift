@@ -29,9 +29,11 @@ final class PathGuardTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: base) }
         try FileManager.default.createDirectory(atPath: base + "/Foo.app/Contents", withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: base + "/Foo.cache", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: base + "/Stra\u{00DF}e.app/Contents", withIntermediateDirectories: true)
         let guardian = PathGuard()
         XCTAssertTrue(guardian.check(base + "/Foo.cache", method: .remove).isAllowed)
         XCTAssertFalse(guardian.check(base + "/Foo.app", method: .remove).isAllowed)
+        XCTAssertFalse(guardian.check(base + "/Stra\u{00DF}e.app", method: .remove).isAllowed)
         XCTAssertTrue(guardian.check(base + "/Foo.app", method: .remove, options: .allowAppBundles).isAllowed)
     }
 
@@ -90,6 +92,33 @@ final class PathGuardTests: XCTestCase {
         XCTAssertFalse(guardian.check("/system/library/foo").isAllowed)
         XCTAssertFalse(guardian.check("/var/root/x").isAllowed)
         XCTAssertEqual(PathGuard.key("/var/log/x"), "/private/var/log/x")
+    }
+
+    /// A path that didn't come from listing a folder (a launch item's program path, a
+    /// downloaded pattern, a link) can spell a protected place in ways the file system
+    /// still resolves to it. The guard has to see through each of them.
+    func testAliasSpellingsOfProtectedPathsAreDenied() {
+        // Letters a case-insensitive disk folds to ASCII but `lowercased()` leaves alone.
+        for p in ["/Library/Preferences/Sy\u{017F}temConfiguration/preferences.plist",   // long s
+                  "/Sy\u{017F}tem/Library/x", "/Library/Keychain\u{017F}/System.keychain",
+                  "/U\u{017F}ers/other/Documents/x", "/Users/test/Library/\u{212A}eychains/login.keychain-db",
+                  "/Applications/\u{017F}afari.app", "/Users/te\u{FB06}/Documents",          // st ligature
+                  "/Users/test/Library/Application Support/1Pa\u{00DF}word/data.sqlite",   // sharp s
+                  "/private/var/db/\u{017F}udo", "/Users/test/.\u{017F}\u{017F}h/id_ed25519"] {
+            XCTAssertFalse(guardian.check(p, method: .trash).isAllowed, "should deny \(p)")
+        }
+        XCTAssertEqual(PathGuard.key("/U\u{017F}ers/Stra\u{00DF}e/o\u{FB03}ce"), "/users/strasse/office")
+        // Ordinary accented names are untouched.
+        XCTAssertEqual(PathGuard.key("/Users/test/Caf\u{00E9}"), "/users/test/caf\u{00E9}")
+        XCTAssertTrue(guardian.check("/Users/test/Downloads/Stra\u{00DF}e.pdf", method: .trash).isAllowed)
+
+        // Kernel path prefixes that reach any file by another route.
+        for p in ["/.vol/16777220/2", "/.vol/16777220/12345/x", "/.nofollow/Library/Keychains/System.keychain",
+                  "/.nofollow/Users/test/Documents", "/.resolve/1/System/Library/x", "/.file/id=6571367.2773272",
+                  "/.VOL/16777220/2"] {
+            XCTAssertFalse(guardian.check(p, method: .trash).isAllowed, "should deny \(p)")
+            XCTAssertFalse(guardian.checkPrivileged(p, method: .trash).isAllowed, "should deny \(p) as administrator")
+        }
     }
 
     func testSystemStateInVarAndPreferencesIsProtected() {
