@@ -331,7 +331,9 @@ enum ApplicationsLocalFile {
         #if canImport(Darwin)
         if UInt32(info.st_flags) & datalessFlag != 0 { return nil }
         #endif
-        return FileHandle(forReadingAtPath: path)
+        // Opened without waiting and checked again: it may have been swapped for a pipe.
+        guard let fd = ProtectionFileSniffer.openRegular(path) else { return nil }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 }
 

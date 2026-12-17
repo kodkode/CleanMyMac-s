@@ -150,10 +150,8 @@ struct ApplicationsCatalogReader {
 
     private func isSteamLauncher(contents: String) -> Bool {
         let script = (contents as NSString).appendingPathComponent("MacOS/run.sh")
-        guard let handle = FileHandle(forReadingAtPath: script) else { return false }
-        defer { try? handle.close() }
-        // The throwing read: `readData(ofLength:)` raises an uncatchable exception on a read error.
-        guard let data = try? handle.read(upToCount: 4096) else { return false }
+        // Regular files only, never waiting on a named pipe.
+        guard let data = ProtectionFileSniffer.readRegular(script, limit: 4096) else { return false }
         let head = String(decoding: data, as: UTF8.self)
         return head.contains("steam://run/")
     }
@@ -279,7 +277,7 @@ struct ApplicationsCatalogReader {
                         if newest == nil || modified > newest!.date { newest = (modified, json) }
                     }
                 }
-                guard let newest, let data = fm.contents(atPath: newest.path),
+                guard let newest, let data = ProtectionFileSniffer.readRegular(newest.path),
                       let object = try? JSONSerialization.jsonObject(with: data),
                       let wrapped = try? JSONSerialization.data(withJSONObject: ["casks": [object]]) else { continue }
                 for cask in ApplicationsHomebrew.parseInfo(wrapped) {

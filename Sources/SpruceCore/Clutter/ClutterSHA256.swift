@@ -217,6 +217,11 @@ public enum ClutterFileHasher {
     /// Bytes read from each end of a file for the quick "partial" hash.
     public static let partialChunk = 64 * 1024
 
+    private static func isRegular(_ fd: Int32) -> Bool {
+        var info = stat()
+        return fstat(fd, &info) == 0 && UInt32(info.st_mode) & UInt32(S_IFMT) == UInt32(S_IFREG)
+    }
+
     /// True when the partial hash already covers the whole file.
     public static func partialCoversWholeFile(size: Int64) -> Bool {
         size <= Int64(partialChunk * 2)
@@ -226,9 +231,11 @@ public enum ClutterFileHasher {
     /// 128 KB). Returns nil if the file can't be read or its size changed.
     public static func partialHash(path: String, size: Int64) -> String? {
         guard size > 0 else { return nil }
-        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        // Never waits on a named pipe swapped in since the walk; regular files only.
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
+        guard Self.isRegular(fd) else { return nil }
         disableCaching(fd)
         var hasher = ClutterSHA256()
         var sizeLE = UInt64(size).littleEndian
@@ -253,9 +260,11 @@ public enum ClutterFileHasher {
     /// be read, its size differs from `expectedSize`, or `shouldContinue` returns false.
     public static func fullHash(path: String, expectedSize: Int64? = nil, chunkSize: Int = 1 << 20,
                                 shouldContinue: () -> Bool = { true }) -> String? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        // Never waits on a named pipe swapped in since the walk; regular files only.
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
+        guard Self.isRegular(fd) else { return nil }
         disableCaching(fd)
         var hasher = ClutterSHA256()
         var total: Int64 = 0

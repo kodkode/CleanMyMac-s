@@ -108,9 +108,10 @@ public struct PerformanceLaunchPlist: Sendable, Hashable {
         )
     }
 
-    /// Reads and parses a plist file. Unreadable files come back invalid.
+    /// Reads and parses a plist file. Unreadable files, and anything that isn't a regular
+    /// file (a named pipe would block the read for good), come back invalid.
     public static func load(path: String, home: String = NSHomeDirectory()) -> PerformanceLaunchPlist {
-        guard let data = FileManager.default.contents(atPath: path) else {
+        guard let data = ProtectionFileSniffer.readRegular(path) else {
             return PerformanceLaunchPlist(path: path, isValid: false)
         }
         return parse(data: data, path: path, home: home)
@@ -190,7 +191,7 @@ public enum PerformanceAppScanner {
 
     public static func read(appAt path: String) -> PerformanceInstalledApp? {
         let infoPath = (path as NSString).appendingPathComponent("Contents/Info.plist")
-        guard let data = FileManager.default.contents(atPath: infoPath),
+        guard let data = ProtectionFileSniffer.readRegular(infoPath),
               let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
               let bundleID = dict["CFBundleIdentifier"] as? String, !bundleID.isEmpty else { return nil }
         let fileName = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
