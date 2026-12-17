@@ -206,6 +206,21 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(CountFormat.items(1204, singular: "file"), "1,204 files")
         XCTAssertEqual(CountFormat.grouped(1_000_000), "1,000,000")
     }
+
+    func testDurationsNeverTrap() {
+        XCTAssertEqual(DurationFormat.short(12), "12 s")
+        XCTAssertEqual(DurationFormat.short(185 * 60), "3 h 5 min")
+        XCTAssertEqual(DurationFormat.short(.nan), "0 s")
+        XCTAssertEqual(DurationFormat.short(.infinity), "0 s")
+        XCTAssertEqual(DurationFormat.short(-30), "0 s", "a clock that went back")
+    }
+
+    func testProgressFractionIsClampedAndNaNIsIndeterminate() {
+        XCTAssertEqual(ScanProgress(fraction: 1.5, message: "").fraction, 1)
+        XCTAssertEqual(ScanProgress(fraction: -1, message: "").fraction, 0)
+        XCTAssertNil(ScanProgress(fraction: .nan, message: "").fraction)
+        XCTAssertNil(ScanProgress(fraction: nil, message: "").fraction)
+    }
 }
 
 final class ModelTests: XCTestCase {

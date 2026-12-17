@@ -61,7 +61,8 @@ public enum CountFormat {
 public enum DurationFormat {
     /// "3 min", "1 h 5 min", "12 s".
     public static func short(_ seconds: TimeInterval) -> String {
-        let s = Int(seconds.rounded())
+        // Int(_:) traps on NaN and infinity; a clock that went back gives a negative span.
+        let s = seconds.isFinite && seconds < 1e12 ? Int(max(0, seconds).rounded()) : 0
         if s < 60 { return "\(s) s" }
         let m = s / 60
         if m < 60 { return "\(m) min" }

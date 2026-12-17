@@ -504,7 +504,8 @@ final class YaraEvaluator {
         case .range(let lowExpr, let highExpr):
             guard let low = evaluate(lowExpr).integer, let high = evaluate(highExpr).integer else { return .undefined }
             let (span, overflow) = high.subtractingReportingOverflow(low)
-            let count = high < low ? 0 : (overflow ? Int64.max : span + 1)
+            // `span + 1` overflows when the range is exactly Int64.max wide.
+            let count = high < low ? 0 : (overflow || span == Int64.max ? Int64.max : span + 1)
             guard count <= Int64(limits.maxLoopIterations) else {
                 note("A loop in a rule was too long to run (more than \(limits.maxLoopIterations) steps).")
                 return .undefined

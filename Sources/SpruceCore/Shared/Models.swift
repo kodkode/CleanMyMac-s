@@ -341,7 +341,8 @@ public struct ScanProgress: Sendable, Equatable {
     public var bytesFound: Int64
 
     public init(fraction: Double? = nil, message: String, current: String? = nil, bytesFound: Int64 = 0) {
-        self.fraction = fraction.map { min(max($0, 0), 1) }
+        // NaN would pass min/max unchanged: show it as indeterminate instead.
+        self.fraction = fraction.flatMap { $0.isNaN ? nil : min(max($0, 0), 1) }
         self.message = message
         self.current = current
         self.bytesFound = bytesFound
