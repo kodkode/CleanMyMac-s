@@ -29,13 +29,18 @@ extension ProtectionEngine {
         for plan in plans {
             if plan.kind == .cronJob, plan.cronLine != nil {
                 cronPlans.append(plan)
-            } else if plan.isLaunchJob {
+            } else if plan.isLaunchJob, !(plan.primaryPath.map { settings.isIgnored(path: $0) } ?? false) {
                 filePlans.append(plan)
             } else if let note = plan.manualNote {
                 failures.append(ItemFailure(itemID: plan.itemID, title: plan.title, reason: note))
             } else if plan.primaryPath == nil {
                 failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
                                             reason: "There's no file Spruce can remove for this item."))
+            } else if let path = plan.primaryPath, settings.isIgnored(path: path) {
+                // Checked before anything runs: an ignored startup job must not be stopped
+                // or switched off either, even though its file would be refused later.
+                failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
+                                            reason: "It's on your ignore list, so Spruce left it alone."))
             } else {
                 filePlans.append(plan)
             }
