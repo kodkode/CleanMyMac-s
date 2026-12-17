@@ -5,7 +5,8 @@ import SpruceCore
 ///
 /// * Only a file's SHA-256 is sent, in the address; files are never uploaded. The key goes in
 ///   the `x-apikey` header and lives in the Keychain (`ProtectionVirusTotalKeychain`); it is
-///   kept in memory once read and never logged.
+///   kept in memory once read and never logged. Redirects are refused, so the key only ever
+///   goes to VirusTotal's address, and answers are capped while they download.
 /// * The public API's limits (4 lookups a minute, 500 a day) are enforced before asking. The
 ///   lookups are counted in user defaults (`VirusTotalQuota`), so the count survives relaunches;
 ///   a 429 answer pauses lookups (1 minute, doubling up to an hour).
@@ -272,16 +273,44 @@ actor ProtectionVirusTotalClient {
         request.httpMethod = "GET"
         request.setValue(key, forHTTPHeaderField: VirusTotalAPI.keyHeader)
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return (.failed(unreachable), true) }
-            guard data.count <= VirusTotalAPI.maxResponseBytes else {
-                return (.failed("VirusTotal sent an answer Spruce couldn't read."), true)
+            // Redirects are refused, so the key header is only ever sent to VirusTotal's own
+            // address; a 3xx answer is then read as an error.
+            let (bytes, response) = try await session.bytes(for: request, delegate: RefuseRedirects.shared)
+            guard let http = response as? HTTPURLResponse else {
+                bytes.task.cancel()
+                return (.failed(unreachable), true)
+            }
+            // The size cap applies while the answer arrives, not after all of it is in memory.
+            let unreadable = VirusTotalLookupResult.failed("VirusTotal sent an answer Spruce couldn't read.")
+            if http.expectedContentLength > Int64(VirusTotalAPI.maxResponseBytes) {
+                bytes.task.cancel()
+                return (unreadable, true)
+            }
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > VirusTotalAPI.maxResponseBytes {
+                    bytes.task.cancel()
+                    return (unreadable, true)
+                }
             }
             return (VirusTotalAPI.parse(statusCode: http.statusCode, body: data, sha256: sha256), true)
         } catch let error as URLError where notSentErrors.contains(error.code) {
             return (.failed(unreachable), false)
         } catch {
             return (.failed(unreachable), true)
+        }
+    }
+
+    /// Refuses every redirect: the request carries the user's key, and VirusTotal's API
+    /// never needs one. Stateless.
+    final class RefuseRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        static let shared = RefuseRedirects()
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            nil
         }
     }
 

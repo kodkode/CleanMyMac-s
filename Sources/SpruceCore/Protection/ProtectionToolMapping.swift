@@ -130,6 +130,9 @@ public extension ProtectionTCCGrant {
         let note: String
         if resolved.isMissing {
             note = "This app is no longer on your Mac, so the permission is a leftover. Resetting removes it."
+        } else if resettable, indirectObject != nil {
+            note = service.detail + " Resetting clears its permission for every app listed, and it asks again "
+                + "the next time it needs one."
         } else if resettable {
             note = service.detail + " Resetting makes the app ask again the next time it needs this."
         } else {
@@ -160,7 +163,7 @@ public extension ProtectionPermissionGroup {
     static func scanGroups(_ grants: [ProtectionTCCGrant],
                            resolve: (ProtectionTCCGrant) -> ProtectionPermissionClient) -> [ScanGroup] {
         groups(from: grants.filter { $0.auth.isGranted }, includeEmpty: false).compactMap { group in
-            let items = group.grants.map { grant in
+            let items = mergingTargets(group.grants).map { grant in
                 grant.scanItem(service: group.service, client: resolve(grant))
             }
             .sorted { lhs, rhs in
@@ -173,6 +176,40 @@ public extension ProtectionPermissionGroup {
             return ScanGroup(id: ProtectionPermissionGroupID.prefix + group.service.id, title: group.service.title,
                              detail: group.service.detail, symbol: group.service.symbol, safety: .review, items: items)
         }
+    }
+}
+
+public extension ProtectionPermissionGroup {
+    /// One grant per app for permissions that name a target (Automation: "can control
+    /// Finder"), listing all its targets. `tccutil reset AppleEvents <app>` clears every
+    /// target of that app at once, so one row per target would reset rows the user didn't
+    /// select. Other grants pass through unchanged, in their order.
+    static func mergingTargets(_ grants: [ProtectionTCCGrant]) -> [ProtectionTCCGrant] {
+        var result: [ProtectionTCCGrant] = []
+        var slot: [String: Int] = [:]
+        var targets: [Int: [String]] = [:]
+        for grant in grants {
+            guard let target = grant.indirectObject else {
+                result.append(grant)
+                continue
+            }
+            let key = "\(grant.service)|\(grant.clientType)|\(grant.client)"
+            if let index = slot[key] {
+                if !targets[index, default: []].contains(target) { targets[index, default: []].append(target) }
+                if let date = grant.lastModified, date > (result[index].lastModified ?? .distantPast) {
+                    result[index].lastModified = date
+                }
+            } else {
+                slot[key] = result.count
+                targets[result.count] = [target]
+                result.append(grant)
+            }
+        }
+        for (index, list) in targets {
+            result[index].indirectObject = list.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                .joined(separator: ", ")
+        }
+        return result
     }
 }
 
@@ -394,6 +431,53 @@ public struct ProtectionRealtimeEvent: Identifiable, Sendable, Hashable, Codable
         }
         let what = finding.family.map { "\($0) (\(finding.category.title.lowercased()))" } ?? finding.category.title
         return "\(name) looks like \(what): \(finding.reason). Open Spruce › Protection to remove it."
+    }
+}
+
+/// One alert for the user, built from real-time events.
+public struct ProtectionRealtimeAlert: Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var body: String
+}
+
+public extension ProtectionRealtimeEvent {
+    /// Alerts for one burst of events. A few events get one alert each; a bigger burst (an
+    /// installer writing many files at once) gets one summary alert per kind, so findings are
+    /// never buried among plain new items and the user isn't flooded.
+    static func alerts(for events: [ProtectionRealtimeEvent], maxFindings: Int = 3,
+                       maxOthers: Int = 2) -> [ProtectionRealtimeAlert] {
+        let findings = events.filter(\.isThreat)
+        let others = events.filter { !$0.isThreat }
+        func single(_ event: ProtectionRealtimeEvent) -> ProtectionRealtimeAlert {
+            ProtectionRealtimeAlert(id: "app.spruce.protection.realtime.\(event.id.uuidString)",
+                                    title: event.notificationTitle, body: event.notificationBody)
+        }
+        func names(_ list: [ProtectionRealtimeEvent]) -> String {
+            let shown = list.prefix(3).map(\.name)
+            let rest = list.count - shown.count
+            return rest > 0 ? shown.joined(separator: ", ") + " and \(rest) more" : shown.joined(separator: ", ")
+        }
+        var alerts: [ProtectionRealtimeAlert] = []
+        if findings.count <= maxFindings {
+            alerts += findings.map(single)
+        } else {
+            let known = findings.contains { $0.finding?.isKnownThreat == true }
+            alerts.append(ProtectionRealtimeAlert(
+                id: "app.spruce.protection.realtime.findings.\(findings[0].id.uuidString)",
+                title: known ? "\(findings.count) threats installed" : "\(findings.count) suspicious items installed",
+                body: "\(names(findings)) were flagged. Open Spruce › Protection to review and remove them."))
+        }
+        if others.count <= maxOthers {
+            alerts += others.map(single)
+        } else {
+            let apps = others.allSatisfy(\.isApplication)
+            alerts.append(ProtectionRealtimeAlert(
+                id: "app.spruce.protection.realtime.items.\(others[0].id.uuidString)",
+                title: apps ? "\(others.count) new apps installed" : "\(others.count) new items installed",
+                body: "\(names(others)) were added. If you didn't just install something, review them in Spruce."))
+        }
+        return alerts
     }
 }
 

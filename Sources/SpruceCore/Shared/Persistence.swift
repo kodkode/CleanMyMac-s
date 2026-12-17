@@ -358,9 +358,18 @@ public struct SpruceSettings: Codable, Equatable, Sendable {
         guard !ignoredPaths.isEmpty else { return false }
         let key = PathGuard.key((path as NSString).standardizingPath)
         return ignoredPaths.contains { ignored in
-            let ik = PathGuard.key((ignored.expandingTilde as NSString).standardizingPath)
+            guard let ik = Self.ignoreKey(ignored) else { return false }
             return PathGuard.isInsideOrEqual(key, ik)
         }
+    }
+
+    /// The comparison key of an ignore-list entry, or nil for an entry that would match far
+    /// more than anyone meant: empty, relative, or the whole disk ("" + "/" is a prefix of
+    /// every path). Such entries can only come from edited preferences; they are inert.
+    static func ignoreKey(_ entry: String) -> String? {
+        let expanded = (entry.expandingTilde as NSString).standardizingPath
+        guard expanded.hasPrefix("/"), expanded != "/" else { return nil }
+        return PathGuard.key(expanded)
     }
 
     /// An ignored path that lies inside `path` and still exists, if any. Removing `path`
@@ -370,8 +379,9 @@ public struct SpruceSettings: Codable, Equatable, Sendable {
         guard !ignoredPaths.isEmpty else { return nil }
         let key = PathGuard.key((path as NSString).standardizingPath)
         return ignoredPaths.first { ignored in
+            guard let ik = Self.ignoreKey(ignored) else { return false }
             let expanded = (ignored.expandingTilde as NSString).standardizingPath
-            return PathGuard.isStrictlyInside(PathGuard.key(expanded), key) && exists(expanded)
+            return PathGuard.isStrictlyInside(ik, key) && exists(expanded)
         }
     }
 

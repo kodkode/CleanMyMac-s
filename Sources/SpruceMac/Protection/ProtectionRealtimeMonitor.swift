@@ -245,11 +245,14 @@ public final class ProtectionRealtimeMonitor: @unchecked Sendable {
         lock.lock()
         events = Array((visible.reversed() + events).prefix(50))
         lock.unlock()
-        for event in visible {
-            if settings.notifyThreats {
-                Notifier.post(id: "app.spruce.protection.realtime.\(event.id.uuidString)", title: event.notificationTitle,
-                              body: event.notificationBody, module: ModuleID.protection.rawValue, tool: "protection.malware")
+        if settings.notifyThreats {
+            // A burst (an installer writing many files) gives one summary, not one alert each.
+            for alert in ProtectionRealtimeEvent.alerts(for: visible) {
+                Notifier.post(id: alert.id, title: alert.title, body: alert.body,
+                              module: ModuleID.protection.rawValue, tool: "protection.malware")
             }
+        }
+        for event in visible {
             if event.isThreat {
                 HistoryStore.shared.record(ActivityEntry(module: .protection, kind: .other, count: 1,
                                                          summary: "Real-time protection flagged \(event.name)"))

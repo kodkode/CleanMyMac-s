@@ -206,6 +206,17 @@ public enum ApplicationsLeftoverCatalog {
         "com.microsoft.autoupdate", "com.apple.",
     ]
 
+    /// Folders macOS itself keeps in the Library folders searched by name. A third-party
+    /// app that happens to share one of these names never claims it: some hold the user's
+    /// own data (`MobileSync` keeps iPhone and iPad backups). Lowercased.
+    public static let appleDataFolderNames: Set<String> = [
+        "accounts", "addressbook", "animoji", "applemediaservices", "callhistorydb", "callhistorytransactions",
+        "clouddocs", "cloudkit", "coreparsec", "crashreporter", "differentialprivacy", "diskimages", "facetime",
+        "fileprovider", "icdd", "icloud", "ilifemediabrowser", "knowledge", "mobilesync", "networkserviced",
+        "quick look", "syncservices", "ubiquity", "ubiquitymigration", "familycircle", "homeenergyd",
+        "keychains", "mail", "messages", "metadata", "photos", "safari", "suggestions", "voicetrigger",
+    ]
+
     public static func isGenericBundleID(_ id: String) -> Bool {
         let lower = id.lowercased()
         return genericBundleIDPrefixes.contains { lower == $0 || lower.hasPrefix($0) }
@@ -451,7 +462,7 @@ public struct ApplicationsLeftoverMatcher {
                          isBundleIDMatch: true)
         }
 
-        if root.modes.contains(.name) {
+        if root.modes.contains(.name), !ApplicationsLeftoverCatalog.appleDataFolderNames.contains(lowerName) {
             let stem = ApplicationsTokens.nameStem(name).lowercased()
             if context.nameForms.contains(stem) {
                 return Match(confidence: .strong, reason: "Named after the app", strength: stem.count, isBundleIDMatch: false)

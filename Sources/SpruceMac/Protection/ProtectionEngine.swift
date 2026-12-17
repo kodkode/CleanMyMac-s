@@ -62,6 +62,10 @@ public final class ProtectionEngine: CheckupContributor, GroupScanner, @unchecke
     private let background = ProtectionBackgroundScanner()
     /// The automatic VirusTotal lookups of the last scan (cancelled by the next scan).
     let automaticLookups = ProtectionLocked<Task<Void, Never>?>(nil)
+    /// Malware scans in progress, and how many scans the user has started. An automatic scan
+    /// only starts when nothing else runs, and leaves the results and lookups of a scan the
+    /// user started meanwhile alone.
+    let scanCount = ProtectionLocked((running: 0, userStarted: 0))
 
     /// Files bigger than this aren't fingerprinted for VirusTotal (like the scanner's hashing).
     static let maxFingerprintBytes: Int64 = 100_000_000
@@ -127,11 +131,22 @@ public final class ProtectionEngine: CheckupContributor, GroupScanner, @unchecke
 
     func scanMalware(depth: ProtectionScanDepth, automatic: Bool,
                      progress: @escaping ProgressHandler) async throws -> ProtectionMalwareReport {
+        var mark: Int?
+        scanCount.update { count in
+            // The automatic scan gives way to any scan already running; it runs again later.
+            guard !(automatic && count.running > 0) else { return }
+            count.running += 1
+            if !automatic { count.userStarted += 1 }
+            mark = count.userStarted
+        }
+        guard let userStartedBefore = mark else { throw SpruceError.cancelled }
+        defer { scanCount.update { $0.running -= 1 } }
         progress(ScanProgress(fraction: 0, message: "Preparing a \(depth.title.lowercased()) scan…"))
         let before = await ProtectionMac.settings()
         library.isThreatListEnabled = before.threatFeedEnabled
-        // The lookups of the previous scan's findings stop; this scan queues its own.
-        cancelAutomaticLookups()
+        // The lookups of the previous scan's findings stop; this scan queues its own. An
+        // automatic scan leaves them running: it replaces them only if it replaces the report.
+        if !automatic { cancelAutomaticLookups() }
         await refreshThreatListIfDue()
         let crontab = await Self.readCrontab()
         let raw = try await ProtectionMac.runBlocking(qos: automatic ? .utility : .userInitiated) { [self] flag in
@@ -141,8 +156,11 @@ public final class ProtectionEngine: CheckupContributor, GroupScanner, @unchecke
         }
         let settings = await ProtectionMac.settings()
         let report = await withRememberedVirusTotalAnswers(raw.excludingIgnored(settings))
+        // An automatic scan during which the user started a scan keeps its report for review
+        // but doesn't replace what the user is looking at or cancel that scan's lookups.
+        let userScannedMeanwhile = automatic && scanCount.current.userStarted != userStartedBefore
         state.update {
-            $0.malwareReport = report
+            if !userScannedMeanwhile { $0.malwareReport = report }
             if automatic { $0.automaticReport = report }
         }
         let kind = automatic ? "Automatic \(depth.title.lowercased())" : depth.title
@@ -150,7 +168,7 @@ public final class ProtectionEngine: CheckupContributor, GroupScanner, @unchecke
             ? "\(kind) malware scan: no threats"
             : "\(kind) malware scan: \(CountFormat.items(report.threatCount, singular: "threat"))"
         await ProtectionMac.record(ActivityEntry(module: .protection, kind: .malwareScan, count: report.threatCount, summary: summary))
-        if settings.virusTotalAutoCheck { startAutomaticLookups(for: report) }
+        if settings.virusTotalAutoCheck && !userScannedMeanwhile { startAutomaticLookups(for: report) }
         return report
     }
 

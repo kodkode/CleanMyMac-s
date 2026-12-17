@@ -99,6 +99,27 @@ final class ProtectionToolMappingTests: XCTestCase {
         XCTAssertEqual(ProtectionPermissionPlan(item: item)?.resetArguments, ["reset", "AppleEvents", "com.example.Tool"])
     }
 
+    func testAutomationTargetsOfOneAppAreOneRowBecauseTheyResetTogether() throws {
+        let grants = [
+            grant("kTCCServiceAppleEvents", "com.example.Tool", indirect: "com.apple.systemevents"),
+            grant("kTCCServiceAppleEvents", "com.example.Other", indirect: "com.apple.finder"),
+            grant("kTCCServiceAppleEvents", "com.example.Tool", indirect: "com.apple.finder"),
+            grant("kTCCServiceAppleEvents", "com.example.Tool", db: .system, indirect: "com.apple.finder"),
+        ]
+        let groups = ProtectionPermissionGroup.scanGroups(grants) { grant in
+            ProtectionPermissionClient(displayName: grant.client, appPath: nil, isMissing: false)
+        }
+        let items = try XCTUnwrap(groups.first?.items)
+        XCTAssertEqual(items.count, 2, "One row per app, not per controlled app")
+        let tool = try XCTUnwrap(items.first { $0.title == "com.example.Tool" })
+        XCTAssertEqual(tool.subtitle, "Can control com.apple.finder, com.apple.systemevents")
+        XCTAssertTrue(tool.note?.contains("every app listed") == true)
+        XCTAssertEqual(ProtectionPermissionPlan(item: tool)?.resetArguments, ["reset", "AppleEvents", "com.example.Tool"])
+        // Grants without a target are untouched.
+        let camera = [grant("kTCCServiceCamera", "us.zoom.xos"), grant("kTCCServiceCamera", "us.zoom.xos", db: .system)]
+        XCTAssertEqual(ProtectionPermissionGroup.mergingTargets(camera), camera)
+    }
+
     func testBundleIDValidationRejectsInjectionAndBareForms() {
         XCTAssertTrue(ProtectionTCCGrant.isValidBundleID("com.google.Chrome"))
         XCTAssertTrue(ProtectionTCCGrant.isValidBundleID("org.mozilla.firefox_beta"))
@@ -170,6 +191,33 @@ final class ProtectionToolMappingTests: XCTestCase {
         ]
         XCTAssertEqual(ProtectionLaunchWatch.changedItems(previous: previous, current: current),
                        ["com.vendor.sync.plist", "com.vendor.updater.plist"])
+    }
+
+    func testRealtimeBurstsAreSummarizedButFewEventsAlertOneByOne() {
+        func plain(_ n: Int) -> ProtectionRealtimeEvent {
+            ProtectionRealtimeEvent(path: "/Users/me/Library/LaunchAgents/com.vendor.\(n).plist", label: "com.vendor.\(n)",
+                                    domain: .user, kind: .launchAgent, finding: nil)
+        }
+        func flagged(_ n: Int) -> ProtectionRealtimeEvent {
+            ProtectionRealtimeEvent(path: "/Library/LaunchDaemons/com.evil.\(n).plist", label: "com.evil.\(n)", domain: .system,
+                                    kind: .launchDaemon, finding: finding("evil\(n)", category: .adware, evidence: .knownIndicator))
+        }
+        // Few: one alert each, with the per-event text.
+        let few = ProtectionRealtimeEvent.alerts(for: [plain(1), flagged(1)])
+        XCTAssertEqual(few.count, 2)
+        XCTAssertEqual(Set(few.map(\.title)), [plain(1).notificationTitle, flagged(1).notificationTitle])
+
+        // A burst: one summary per kind, findings never folded into the plain items.
+        let burst = ProtectionRealtimeEvent.alerts(for: (1...6).map(plain) + (1...5).map(flagged))
+        XCTAssertEqual(burst.count, 2)
+        XCTAssertEqual(burst[0].title, "5 threats installed")
+        XCTAssertTrue(burst[0].body.hasPrefix("com.evil.1, com.evil.2, com.evil.3 and 2 more"))
+        XCTAssertEqual(burst[1].title, "6 new items installed")
+        XCTAssertEqual(Set(burst.map(\.id)).count, 2)
+
+        // Up to three findings stay separate even inside a burst of plain items.
+        XCTAssertEqual(ProtectionRealtimeEvent.alerts(for: (1...9).map(plain) + (1...3).map(flagged)).count, 4)
+        XCTAssertTrue(ProtectionRealtimeEvent.alerts(for: []).isEmpty)
     }
 
     func testRealtimeEventText() {

@@ -1,12 +1,13 @@
 # Spruce audit — December 2026
 
-A review of the app for bugs, safety and room for improvement, in two passes. Branch:
-`claude/lucid-noether-csn66y`, pull request kodkode/CleanMyMac-s#3.
+A review of the app for bugs, safety and room for improvement, in two passes, then a
+round fixing the open items. Branch: `claude/lucid-noether-csn66y`; the first two passes
+were merged with pull request kodkode/CleanMyMac-s#3.
 
 ## How it was checked
 
-- `SpruceCore` was built and its tests run on Linux (Docker, Swift 6.1): **730 tests,
-  2 skipped, 0 failures** after both passes (721 before; 9 added).
+- `SpruceCore` was built and its tests run on Linux (Docker, Swift 6.1): **735 tests,
+  2 skipped, 0 failures** after the open-items round (721 before the audit; 14 added).
 - The YARA parser and evaluator were fuzzed with 1.2 million mutated rules: no crash or
   hang after the fix below.
 - `SpruceMac` and `Spruce` cannot be compiled on Linux. Changes there are validated
@@ -46,45 +47,39 @@ A review of the app for bugs, safety and room for improvement, in two passes. Br
 | 12 | Formatting | `DurationFormat.short` trapped on NaN/∞; a NaN progress fraction passed the clamp. | Shown as "0 s" and as indeterminate progress. |
 | 13 | Protection (removal) | A flagged startup job put on the ignore list after the scan was still stopped, and switched off for good, although its file was then kept. | Ignored items are set aside before anything is stopped. |
 | 14 | Cleanup catalog | "Build Products" (`~/Library/Developer/Xcode/Products`, which holds Xcode Cloud artifacts with their dSYMs) was pre-selected and deleted permanently. | Review only, and it goes to the Trash, as Archives do. |
+| 15 | Ignore list | An empty, relative or bare "/" entry in `ignoredPaths` matched every path, so everything was silently "ignored". | Only absolute entries other than "/" count; malformed ones match nothing. |
+| 16 | Applications (leftovers) | A third-party app named after a folder macOS keeps in `~/Library/Application Support` (`MobileSync`, `Knowledge`, `CallHistoryDB`…) would claim it by name. | Those Apple folder names never match by name; bundle-ID matches still work. |
+| 17 | Root commands | `PrivilegedRunner.allowedExecutables` listed 12 tools, only `/bin/launchctl` was used, and the `profiles`/`log`/`pkgutil` validators accepted any trailing arguments. | The allowlist is `/bin/launchctl` only; the unused validators are gone. |
+| 18 | Activity | `ActivityLogLine.parse` built an `ISO8601DateFormatter` for every log line. | One shared parser. |
+| 19 | Protection (signing) | Any intact signature counted as a developer identity, self-signed ones included, and "signed" files skip hash and rule matching. A self-made certificate could name any developer. | "Signed" needs a chain to Apple (`anchor apple generic`: Developer ID, App Store, Apple Development); anything else is treated as ad-hoc and its self-chosen name is not shown. Code signed by a company's own CA now counts as ad-hoc too. |
+| 20 | Threat list | The download followed redirects to any HTTPS host. | Only the list's own host (`raw.githubusercontent.com`), no credentials in the address. |
+| 21 | VirusTotal | The size cap was checked after the whole answer was in memory, and a redirect would have carried the `x-apikey` header to another address. | Redirects are refused; the cap applies while the answer downloads. |
+| 22 | Protection (removal) | Removing a flagged cron line rewrote the crontab as UTF-8, replacing bytes that aren't with U+FFFD. | The crontab is edited as bytes; every other line is written back exactly. |
+| 23 | Protection (automatic scan) | The hourly Quick scan could start during the user's scan, cancel its VirusTotal lookups and replace the results being reviewed. | It waits while any scan runs; if the user starts one meanwhile, the automatic report is kept apart and the user's results and lookups are left alone. |
+| 24 | Protection (permissions) | Each Automation target was its own row, but `tccutil reset AppleEvents <app>` clears all of that app's targets. | One row per app listing every target it can control, with a note saying they reset together. |
+| 25 | Protection (real-time) | One notification per new item, even for an installer writing many at once. | Up to three findings (two plain items) alert one by one; a bigger burst gives one summary per kind, findings never folded into plain items. |
+| 26 | Performance (startup items) | Removing a daemon or an all-users agent stopped it as root, then tried to trash its root-owned plist as the user, so the file usually stayed. | Those plists are moved with the administrator (a second prompt after the stop); if that is declined, the job stays switched off as before. |
+| 27 | CI | Actions were pinned by tag. | Pinned by commit (`checkout` v4.4.0, `upload-artifact` v4.6.2, what `v4` pointed at). |
 
-## Open — confirmed by reading the code, not changed
+## Open — looked at, deliberately not changed
 
-- **One notification per new startup item**, with no coalescing for bursts.
-- **Unused root surface.** `PrivilegedRunner.allowedExecutables` lists 12 tools; only
-  `/bin/launchctl` is used. The validators for `profiles`, `log` and `pkgutil` check the
-  first verb only and accept arbitrary trailing arguments. Trim the list to what is used.
-- **Removing a system daemon** stops and disables it as root, but its root-owned plist is
-  trashed without escalation, so the file usually stays. Documented behaviour; worth
-  finishing.
-- **Ignore list:** an empty-string entry in `ignoredPaths` makes every path "ignored"
-  (fail-safe, but hides everything). Not checked whether the Settings UI can produce one.
-- **Unknown upload state counts as uploaded.** CloudStorage blocks eviction when a file
-  is known not to be uploaded, but providers that don't report the state pass, leaving the
-  provider to refuse. File Provider does refuse, so this is hardening, not a live bug.
-- **Leftover names that collide with Apple's folders.** A third-party app named after a
-  folder macOS keeps in `~/Library/Application Support` (`MobileSync`, `Knowledge`,
-  `CallHistoryDB`…) would match it by name with "strong" confidence. Unlikely, but an
-  exclusion list for those folders would make it impossible.
-- **Minor:** CI actions are pinned by tag, not commit. `ActivityLogLine.parse` creates an
-  `ISO8601DateFormatter` per line (slow for long logs).
-
-## Open — reported by a review pass, not independently verified
-
-Treat these as leads to confirm on a Mac.
-
-- `ProtectionMacSystemProbe`: "signed" is granted with no Apple-anchor requirement and no
-  revocation check, and `.signed` exempts a file from hash and rule matching.
-- `ProtectionMacSystemProbe`: bundles are validated without their resources.
-- `ProtectionThreatRemoval`: a launch job whose plist *changed* since the scan is still
-  stopped and disabled, then its file is refused. (The ignore-list case is fixed, #13.)
-  For real malware stopping it is right; for a false positive it is not. A product call.
-- `rules.yara` has no downgrade protection (only `feed.json` is version-checked);
-  redirects to any HTTPS host are followed.
-- An automatic Quick scan can start during a user scan and cancels its VirusTotal lookups.
-- Resetting one Automation permission row resets all of that app's Automation grants.
-- VirusTotal: the response size cap applies after the full download; the key header
-  would follow a redirect.
-- A crontab with non-UTF-8 bytes is rewritten with replacement characters.
+- **Unknown upload state counts as uploaded** (CloudStorage). Eviction is blocked when a
+  file is known not to be uploaded; providers that don't report the state pass and the
+  provider itself refuses to evict data it doesn't have. Treating unknown as "not uploaded"
+  would demote every File Provider file to review. No change.
+- **Bundles are validated without their resources** (`kSecCSDoNotValidateResources`). The
+  executable and the signature are fully checked; a full resource check of a multi-gigabyte
+  app would make scans crawl. Hardened-runtime library validation already refuses dylibs
+  from other teams at launch. Accepted trade-off.
+- **No online revocation check** for signatures. It would contact Apple for every file
+  scanned; Gatekeeper and XProtect already block revoked Developer IDs at launch.
+- **`rules.yara` has no version.** `feed.json` can't go backwards; the rules file can, to an
+  older copy. That only loses newer rules (rules add detections, they never exempt files).
+  Binding it to the feed would need a new feed field and lock-step publishing.
+- **A launch job whose plist changed since the scan** is still stopped and disabled, then
+  its file is refused. Right for real malware, wrong for a false positive. A product call.
+- **Ignoring a folder in Space Map also silences Protection alerts under it** (the ignore
+  list is shared). Consistent with "ignore means ignore"; worth a sentence in the UI.
 
 ## Found sound
 

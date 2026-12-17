@@ -48,18 +48,26 @@ public struct ProtectionMacSystemProbe: ProtectionSystemProbe {
             // Ad-hoc or linker-signed: a signature without any developer identity.
             return ProtectionSigningInfo(status: .adHoc, teamID: nil, identifier: identifier, authority: nil)
         }
-        if isAppleAnchored(code) {
+        if satisfies(code, "anchor apple") {
             return ProtectionSigningInfo(status: .apple, teamID: teamID, identifier: identifier, authority: authority)
+        }
+        // A valid signature only proves the file is unchanged since someone signed it. Anyone
+        // can sign with a self-made certificate whose name and team claim to be any developer,
+        // so it counts as a developer identity only when the chain ends at Apple's root
+        // (Developer ID, Mac App Store, Apple Development). Otherwise it is no better than
+        // ad-hoc, and its self-chosen team and name are not repeated.
+        guard satisfies(code, "anchor apple generic") else {
+            return ProtectionSigningInfo(status: .adHoc, teamID: nil, identifier: identifier, authority: nil)
         }
         return ProtectionSigningInfo(status: .signed, teamID: teamID, identifier: identifier, authority: authority)
     }
 
-    /// True for code signed by Apple itself ("anchor apple"), i.e. part of macOS or an
-    /// Apple app. The signature was already validated, so only the requirement is checked.
-    private func isAppleAnchored(_ code: SecStaticCode) -> Bool {
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString("anchor apple" as CFString, SecCSFlags(), &requirement) == errSecSuccess,
-              let requirement else { return false }
+    /// True when `code` meets the code-signing requirement `text` ("anchor apple" for Apple's
+    /// own code). The signature was already validated, so only the requirement is checked.
+    private func satisfies(_ code: SecStaticCode, _ text: String) -> Bool {
+        var parsed: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, SecCSFlags(), &parsed) == errSecSuccess,
+              let requirement = parsed else { return false }
         let flags = SecCSFlags(rawValue: UInt32(truncatingIfNeeded: kSecCSBasicValidateOnly))
         return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }

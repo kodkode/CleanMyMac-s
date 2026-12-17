@@ -53,9 +53,11 @@ public struct ProtectionThreatFeed: Sendable, Equatable {
 
     public var isEmpty: Bool { families.isEmpty && indicators.isEmpty }
 
-    /// True for addresses Spruce may download the list from (HTTPS only).
+    /// True for addresses Spruce may download the list from: HTTPS on the list's own host,
+    /// so a redirect can't hand the download to another server.
     public static func isAllowedDownloadURL(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && !(url.host ?? "").isEmpty
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == feedURL.host?.lowercased()
+            && url.user == nil && url.password == nil
     }
 
     /// Whether a freshly downloaded feed should replace the cached one: never go back to an
