@@ -67,6 +67,13 @@ final class ActivityStatsTests: XCTestCase {
         XCTAssertNil(ActivityDelta.none.label())
     }
 
+    func testDeltasNeverTrap() {
+        XCTAssertEqual(ActivityDelta.percent(current: .nan, previous: 100), .none)
+        XCTAssertEqual(ActivityDelta.percent(current: 5, previous: .infinity), .none)
+        XCTAssertEqual(ActivityDelta.percent(current: 1e30, previous: 1e-30), .up(1_000_000))
+        XCTAssertEqual(ActivityDelta.percent(current: 1e-30, previous: 1e30), .down(100))
+    }
+
     func testTimeSavedCreditsAndDailyCap() {
         let day = date(2026, 3, 2)
         let entries = [
