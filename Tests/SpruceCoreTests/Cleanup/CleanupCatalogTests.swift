@@ -28,6 +28,11 @@ final class CleanupCatalogTests: XCTestCase {
         for rule in CleanupCatalog.rules {
             if rule.safety != .safe { XCTAssertFalse(rule.defaultSelected, "\(rule.id) must not be pre-selected") }
             if rule.category == .iosBackups { XCTAssertEqual(rule.deletion, .trash) }
+            // Builds that may not be downloadable again: reviewed, never pre-selected, recoverable.
+            if ["xcode.archives", "xcode.products"].contains(rule.id) {
+                XCTAssertEqual(rule.safety, .review, rule.id)
+                XCTAssertEqual(rule.deletion, .trash, rule.id)
+            }
             XCTAssertNotEqual(rule.deletion, .custom, "\(rule.id): Cleanup only trashes or removes")
             XCTAssertFalse(rule.paths.contains { $0.contains(".app/") }, "\(rule.id) must not reach inside app bundles")
         }

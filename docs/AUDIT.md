@@ -45,6 +45,7 @@ A review of the app for bugs, safety and room for improvement, in two passes. Br
 | 11 | App updates | The new version's signature was checked for validity and team ID, but not for a chain to Apple. | Requires `anchor apple generic and certificate leaf[subject.OU] = <team>`; malformed team IDs are refused. |
 | 12 | Formatting | `DurationFormat.short` trapped on NaN/∞; a NaN progress fraction passed the clamp. | Shown as "0 s" and as indeterminate progress. |
 | 13 | Protection (removal) | A flagged startup job put on the ignore list after the scan was still stopped, and switched off for good, although its file was then kept. | Ignored items are set aside before anything is stopped. |
+| 14 | Cleanup catalog | "Build Products" (`~/Library/Developer/Xcode/Products`, which holds Xcode Cloud artifacts with their dSYMs) was pre-selected and deleted permanently. | Review only, and it goes to the Trash, as Archives do. |
 
 ## Open — confirmed by reading the code, not changed
 
@@ -57,9 +58,6 @@ A review of the app for bugs, safety and room for improvement, in two passes. Br
   finishing.
 - **Ignore list:** an empty-string entry in `ignoredPaths` makes every path "ignored"
   (fail-safe, but hides everything). Not checked whether the Settings UI can produce one.
-- **`xcode.products` deletes permanently by default.** `~/Library/Developer/Xcode/Products`
-  holds Xcode Cloud build artifacts, archives and dSYMs among them, which may not always
-  be downloadable again. Consider `safety: .review, deletion: .trash`, as for Archives.
 - **Unknown upload state counts as uploaded.** CloudStorage blocks eviction when a file
   is known not to be uploaded, but providers that don't report the state pass, leaving the
   provider to refuse. File Provider does refuse, so this is hardening, not a live bug.
