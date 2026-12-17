@@ -64,6 +64,31 @@ struct SpaceMapRootScreen: View {
             SpaceMapRemovalSheet(screen: screen)
         }
         .quickLookPreview($screen.previewURL)
+        .alert(ignoreTitle, isPresented: ignoreConfirmShown, presenting: screen.ignoreCandidate) { _ in
+            Button("Never Offer") { screen.confirmIgnore() }
+            Button("Cancel", role: .cancel) { screen.cancelIgnore() }
+        } message: { node in
+            Text(Self.ignoreMessage(isFolder: node.isFolder))
+        }
+    }
+
+    private var ignoreTitle: String {
+        screen.ignoreCandidate.map { "Never offer “\($0.name)” for removal?" } ?? "Never offer for removal?"
+    }
+
+    private var ignoreConfirmShown: Binding<Bool> {
+        Binding(get: { screen.ignoreCandidate != nil },
+                set: { if !$0 { screen.cancelIgnore() } })
+    }
+
+    /// The ignore list is shared by every module, so ignoring here also hides Protection's
+    /// findings at that location. Say so before the user commits.
+    static func ignoreMessage(isFolder: Bool) -> String {
+        let what = isFolder ? "it or anything inside it" : "it"
+        let threats = isFolder ? "inside it" : "in it"
+        return "Spruce won't offer \(what) for removal again, in Space Map or any other scan. "
+            + "Protection won't report threats \(threats) either. Nothing happens on disk. "
+            + "To undo this, remove it in Settings › Ignore List."
     }
 
     private var routeKey: String {

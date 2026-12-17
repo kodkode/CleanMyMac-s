@@ -82,6 +82,9 @@ final class SpaceMapScreenModel {
     var viewMode: SpaceMapViewMode = .bubbles
 
     var removalSheetShown = false
+    /// Item waiting for the user to confirm "Never Offer for Removal". The ignore list is
+    /// shared by every module, Protection included, so the app says so before adding to it.
+    private(set) var ignoreCandidate: SpaceMapNode?
     private(set) var removalProgress = ScanProgress(message: "")
     private(set) var outcome: RunOutcome?
     var previewURL: URL?
@@ -712,7 +715,23 @@ final class SpaceMapScreenModel {
         NSPasteboard.general.setString(node.path, forType: .string)
     }
 
-    func ignore(_ node: SpaceMapNode) {
+    /// Asks before adding `node` to the ignore list (see `ignoreCandidate`).
+    func requestIgnore(_ node: SpaceMapNode) {
+        guard node.isReal else { return }
+        ignoreCandidate = node
+    }
+
+    func confirmIgnore() {
+        guard let node = ignoreCandidate else { return }
+        ignoreCandidate = nil
+        ignore(node)
+    }
+
+    func cancelIgnore() {
+        ignoreCandidate = nil
+    }
+
+    private func ignore(_ node: SpaceMapNode) {
         guard node.isReal else { return }
         SettingsStore.shared.ignore(path: node.path)
         selection.removeAll { $0 === node || $0.isDescendant(of: node) }
