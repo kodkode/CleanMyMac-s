@@ -324,6 +324,18 @@ final class YaraRobustnessTests: XCTestCase {
         XCTAssertEqual(generous.matches.map(\.name), ["big", "ok"])
     }
 
+    func testLoopOverTheWholeIntegerRangeIsRefusedNotACrash() {
+        // high - low is exactly Int64.max (no overflow), so "+ 1" must not trap.
+        let source = """
+        rule whole { condition: for any i in (0..9223372036854775807) : ( i == 5 ) }
+        rule negative { condition: for any i in (-9223372036854775807..0) : ( i == 5 ) }
+        rule ok { condition: true }
+        """
+        let result = YaraRuleSet(source: source, origin: "test").scanDetailed(Data([1]))
+        XCTAssertEqual(result.matches.map(\.name), ["ok"])
+        XCTAssertTrue(result.notes.contains { $0.contains("too long") }, "\(result.notes)")
+    }
+
     func testLinearScanLimit() {
         let set = YaraRuleSet(source: "rule late { strings: $a = { 4? 5? ?A } condition: $a }", origin: "test")
         let data = [UInt8](repeating: 0, count: 3000) + [0x41, 0x5A, 0x5A]

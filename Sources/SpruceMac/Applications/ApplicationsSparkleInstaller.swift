@@ -265,8 +265,16 @@ enum ApplicationsSparkleInstaller {
             }
             let flags = SecCSFlags(rawValue: UInt32(kSecCSCheckAllArchitectures) | UInt32(kSecCSStrictValidate)
                                    | UInt32(kSecCSCheckNestedCode))
-            guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess else {
-                return "The new version's code signature isn't valid, so it wasn't installed."
+            // Valid, and issued through Apple to the installed app's team: a signature
+            // that is merely intact could come from a certificate anyone can make.
+            var parsedRequirement: SecRequirement?
+            guard let text = ApplicationsSparkleInstallPlan.codeRequirement(teamID: teamID),
+                  SecRequirementCreateWithString(text as CFString, SecCSFlags(), &parsedRequirement) == errSecSuccess,
+                  let requirement = parsedRequirement else {
+                return "The new version can't be checked against \(installed.name)'s developer, so it wasn't installed."
+            }
+            guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
+                return "The new version's code signature isn't valid or isn't from \(installed.name)'s developer, so it wasn't installed."
             }
             let signing = ApplicationsCatalogReader.signingInfo(path: url.path)
             guard let newTeam = signing.teamID, newTeam == teamID else {

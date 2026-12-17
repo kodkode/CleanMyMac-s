@@ -193,10 +193,21 @@ public enum ApplicationsSparkleInstallPlan {
         guard let key = app.sparklePublicEDKey, Data(base64Encoded: key)?.count == 32 else {
             return "The app doesn't carry the developer's signing key, so it installs the update itself."
         }
-        guard let team = app.teamID, !team.isEmpty else {
+        guard let team = app.teamID, codeRequirement(teamID: team) != nil else {
             return "The app isn't signed by an identified developer, so the new version can't be checked against it."
         }
         return nil
+    }
+
+    /// The code requirement a new version must meet: a certificate chain that ends at
+    /// Apple (Developer ID or App Store) whose leaf names the installed app's team. A team
+    /// ID read from the signature alone could come from a certificate anyone can make.
+    /// Nil when `teamID` isn't an Apple team ID (ten letters and digits), which also keeps
+    /// it from changing the meaning of the requirement text.
+    public static func codeRequirement(teamID: String) -> String? {
+        guard teamID.utf8.count == 10,
+              teamID.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) }) else { return nil }
+        return "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
     }
 
     /// The archive kind from the first and last bytes of a download, or nil when it is

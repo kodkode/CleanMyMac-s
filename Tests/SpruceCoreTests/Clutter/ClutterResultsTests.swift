@@ -327,6 +327,45 @@ final class ClutterReportTests: XCTestCase {
         XCTAssertEqual(vanished.heldBack.count, 1)
     }
 
+    func testRemovalPlannerSkipsCopiesChangedSinceTheScan() throws {
+        let r = report()
+        let dupItems = ClutterItems.reviewGroups(for: r, paths: paths, now: now)[0].allItems
+        let selected = dupItems.filter(\.isSelected)
+        let edited = try XCTUnwrap(selected.first?.url?.standardizedFileURL.path)
+        // A selected copy edited after the scan may now be the only one of its kind.
+        let plan = ClutterRemovalPlanner.plan(selected, sets: r.setMembers, preferredKeepers: r.preferredKeepers,
+                                              allowRemovingAllCopies: false, stillPresent: { $0 != edited })
+        XCTAssertEqual(plan.items.count, 1)
+        XCTAssertFalse(plan.items.contains { $0.url?.standardizedFileURL.path == edited })
+        XCTAssertEqual(plan.heldBack.map(\.itemID), [selected[0].id])
+        XCTAssertTrue(plan.heldBack[0].reason.contains("since the scan"))
+        // Confirming "remove every copy" does not waive it.
+        let confirmed = ClutterRemovalPlanner.plan(dupItems, sets: r.setMembers, preferredKeepers: r.preferredKeepers,
+                                                   allowRemovingAllCopies: true, stillPresent: { $0 != edited })
+        XCTAssertEqual(confirmed.items.count, 2)
+        XCTAssertEqual(confirmed.heldBack.count, 1)
+        // Items outside any set (large and old files, downloads) are not second-guessed.
+        let loose = ScanItem(id: "/Users/test/Movies/big.mov", title: "big.mov", url: URL(fileURLWithPath: "/Users/test/Movies/big.mov"),
+                             size: 10, metadata: [ClutterMetadataKey.tool: ClutterTool.largeOld.rawValue])
+        let untouched = ClutterRemovalPlanner.plan([loose], sets: [:], preferredKeepers: [:],
+                                                   allowRemovingAllCopies: false, stillPresent: { _ in false })
+        XCTAssertEqual(untouched.items.count, 1)
+        XCTAssertTrue(untouched.heldBack.isEmpty)
+    }
+
+    func testUnchangedMeansSameLengthAndSameDate() {
+        let scanned = ClutterFile(path: "/Users/test/a.pdf", size: 4096, logicalSize: 4000, modified: now, accessed: now)
+        XCTAssertTrue(ClutterRemovalPlanner.isUnchanged(scanned, logicalSize: 4000, modified: now))
+        // Whole-second date encodings lose the fraction.
+        XCTAssertTrue(ClutterRemovalPlanner.isUnchanged(scanned, logicalSize: 4000, modified: now.addingTimeInterval(0.6)))
+        XCTAssertFalse(ClutterRemovalPlanner.isUnchanged(scanned, logicalSize: 4001, modified: now))
+        // Same length, rewritten later: the classic in-place edit.
+        XCTAssertFalse(ClutterRemovalPlanner.isUnchanged(scanned, logicalSize: 4000, modified: now.addingTimeInterval(90)))
+        var folder = scanned
+        folder.isFolder = true
+        XCTAssertTrue(ClutterRemovalPlanner.isUnchanged(folder, logicalSize: 1, modified: now.addingTimeInterval(90)))
+    }
+
     func testCheckupReviewAndTile() {
         let r = report()
         let settings = ClutterScanSettings()

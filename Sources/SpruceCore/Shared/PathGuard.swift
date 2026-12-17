@@ -87,6 +87,12 @@ public struct PathGuard: Sendable {
         if components.contains(where: { $0 == ".." || $0 == "." }) {
             return .denied("Path contains '.' or '..' components")
         }
+        // Kernel path prefixes that name a file by another route (by volume and file
+        // number, or by a path resolved under different rules). Nothing a scan lists is
+        // spelled this way, and the rules below could not tell what such a path points at.
+        if let first = components.first, Self.kernelPathPrefixes.contains(Self.key(String(first))) {
+            return .denied("Paths starting with /\(first) are not allowed")
+        }
 
         let standardized = (path as NSString).standardizingPath
 
@@ -207,6 +213,11 @@ public struct PathGuard: Sendable {
             h + "/.ssh", h + "/.gnupg", h + "/.password-store",
         ]
     }
+
+    /// Top-level names macOS resolves specially: `/.vol/<volume>/<file number>` reaches any
+    /// file by number, `/.nofollow/…` and `/.resolve/<flags>/…` are ordinary paths resolved
+    /// with other symlink rules, and `/.file/id=…` is a file reference.
+    private static let kernelPathPrefixes: Set<String> = [".vol", ".nofollow", ".resolve", ".file"]
 
     /// Path components that mark data we never touch (password managers, wallets, VPNs).
     private static let protectedComponents: [String] = [
@@ -410,7 +421,7 @@ public struct PathGuard: Sendable {
         // original path may not, so the same component sits one place earlier there.
         let originalIndex = index - (comps.count - originalComps.count)
         guard originalIndex >= 0, originalIndex < originalComps.count,
-              originalComps[originalIndex].lowercased() == comps[index] else { return false }
+              Self.foldingToASCII(originalComps[originalIndex].lowercased()) == comps[index] else { return false }
         let bundlePath = "/" + originalComps[...originalIndex].joined(separator: "/")
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: bundlePath + "/Contents", isDirectory: &isDir) && isDir.boolValue
@@ -421,13 +432,40 @@ public struct PathGuard: Sendable {
     /// Case-insensitive comparison key (APFS is case-insensitive by default),
     /// with /var, /tmp and /etc mapped onto their /private targets.
     public static func key(_ path: String) -> String {
-        var p = path.lowercased()
+        var p = foldingToASCII(path.lowercased())
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         for alias in ["/var", "/tmp", "/etc"] where p == alias || p.hasPrefix(alias + "/") {
             p = "/private" + p
             break
         }
         return p
+    }
+
+    /// Lowercase letters that a case-insensitive disk treats as plain ASCII letters although
+    /// `lowercased()` keeps them: the file system compares names by Unicode case *folding*,
+    /// under which "Sy\u{017F}tem" is "System". Every protected location is spelled in
+    /// ASCII, so folding these is all it takes to recognise one under any spelling.
+    /// (The Kelvin sign is not listed: `lowercased()` already turns it into "k".)
+    private static let asciiFolds: [Unicode.Scalar: String] = [
+        "\u{017F}": "s",                      // ſ  long s
+        "\u{00DF}": "ss",                     // ß  (also what ẞ lowercases to)
+        "\u{FB00}": "ff", "\u{FB01}": "fi", "\u{FB02}": "fl", "\u{FB03}": "ffi", "\u{FB04}": "ffl",
+        "\u{FB05}": "st", "\u{FB06}": "st",   // ligatures
+    ]
+
+    private static func foldingToASCII(_ lowercased: String) -> String {
+        // Almost every path is plain ASCII; scans build a key for each file they walk.
+        guard lowercased.utf8.contains(where: { $0 >= 0x80 }) else { return lowercased }
+        guard lowercased.unicodeScalars.contains(where: { asciiFolds[$0] != nil }) else { return lowercased }
+        var folded = String.UnicodeScalarView()
+        for scalar in lowercased.unicodeScalars {
+            if let replacement = asciiFolds[scalar] {
+                folded.append(contentsOf: replacement.unicodeScalars)
+            } else {
+                folded.append(scalar)
+            }
+        }
+        return String(folded)
     }
 
     public static func isInsideOrEqual(_ path: String, _ root: String) -> Bool {

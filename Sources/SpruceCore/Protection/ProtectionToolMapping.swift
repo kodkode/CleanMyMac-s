@@ -250,14 +250,39 @@ public enum ProtectionCheckupSummary {
 // MARK: - Real-time protection
 
 public enum ProtectionLaunchWatch {
-    /// Startup-item file names that appeared since `previous`: third-party property lists
-    /// only (Apple's own jobs and hidden files are ignored).
+    /// Startup-item file names that appeared since `previous`: property lists only (hidden
+    /// files are ignored). A `com.apple.*` name is reported like any other: macOS keeps
+    /// its own jobs under `/System`, so that name in a watched folder is exactly what an
+    /// impostor would pick.
     public static func addedItems(previous: Set<String>, current: Set<String>) -> [String] {
-        current.subtracting(previous).filter { name in
-            let lower = name.lowercased()
-            return lower.hasSuffix(".plist") && !name.hasPrefix(".") && !lower.hasPrefix("com.apple.")
+        current.subtracting(previous).filter(isWatchedPlist).sorted()
+    }
+
+    /// What identifies one version of a startup item's file.
+    public struct Stamp: Hashable, Sendable {
+        public var inode: UInt64
+        public var size: Int64
+        public var modified: Date
+
+        public init(inode: UInt64, size: Int64, modified: Date) {
+            self.inode = inode
+            self.size = size
+            self.modified = modified
+        }
+    }
+
+    /// Startup items present in both readings whose file was replaced or rewritten: an
+    /// existing agent pointed at a new program is as dangerous as a new agent.
+    public static func changedItems(previous: [String: Stamp], current: [String: Stamp]) -> [String] {
+        current.compactMap { name, stamp in
+            guard isWatchedPlist(name), let before = previous[name], before != stamp else { return nil }
+            return name
         }
         .sorted()
+    }
+
+    static func isWatchedPlist(_ name: String) -> Bool {
+        name.lowercased().hasSuffix(".plist") && !name.hasPrefix(".")
     }
 
     /// Application bundle names that appeared since `previous` in an Applications folder

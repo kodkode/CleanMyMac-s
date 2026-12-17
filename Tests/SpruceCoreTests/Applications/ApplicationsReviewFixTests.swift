@@ -40,6 +40,14 @@ final class ApplicationsSparkleInstallTests: XCTestCase {
         XCTAssertEqual(built?.availableBuild, "80")
     }
 
+    func testNewVersionMustChainToAppleAndNameTheSameTeam() {
+        XCTAssertEqual(ApplicationsSparkleInstallPlan.codeRequirement(teamID: "ABCDE12345"),
+                       "anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        for bad in ["", "ABCDE1234", "ABCDE123456", "abcde12345", "ABCDE 1234", "ABCDE\"1234", "ABCDÉ12345"] {
+            XCTAssertNil(ApplicationsSparkleInstallPlan.codeRequirement(teamID: bad), bad)
+        }
+    }
+
     func testOnlySignedSecureArchivesAreInstalledInPlace() {
         let signed = app(key: key)
         XCTAssertNil(ApplicationsSparkleInstallPlan.blocker(update: update(signature: signature), app: signed))
@@ -49,6 +57,9 @@ final class ApplicationsSparkleInstallTests: XCTestCase {
         XCTAssertNotNil(ApplicationsSparkleInstallPlan.blocker(update: update(signature: signature), app: app()), "no key in the app")
         XCTAssertNotNil(ApplicationsSparkleInstallPlan.blocker(update: update(signature: signature), app: app(key: key, team: nil)),
                         "no team to compare the new version with")
+        XCTAssertNotNil(ApplicationsSparkleInstallPlan.blocker(update: update(signature: signature),
+                                                               app: app(key: key, team: "ABC\" or anchor trusted")),
+                        "a team ID that isn't one can't be put into a code requirement")
         XCTAssertNotNil(ApplicationsSparkleInstallPlan.blocker(update: update(url: "http://example.com/a.zip", signature: signature),
                                                                app: signed), "plain HTTP")
         XCTAssertNotNil(ApplicationsSparkleInstallPlan.blocker(update: update(url: "https://example.com/a.pkg", signature: signature),

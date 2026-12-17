@@ -364,14 +364,26 @@ public enum ClutterRemovalPlanner {
     ///   - sets: set id → every member path (from the scan).
     ///   - preferredKeepers: set id → the member to keep when one must survive.
     ///   - stillPresent: true when a member path still exists unchanged on disk.
+    ///
+    /// A selected member that is no longer the file the scan compared (`stillPresent` is
+    /// false for it) is held back too, whatever `allowRemovingAllCopies` says: once a copy
+    /// has been edited it may be the only one of its kind.
     public static func plan(_ items: [ScanItem], sets: [String: [String]], preferredKeepers: [String: String],
                             allowRemovingAllCopies: Bool, stillPresent: (String) -> Bool) -> ClutterRemovalPlan {
         var seen = Set<String>()
-        let unique = items.filter { seen.insert($0.id).inserted }
-        guard !allowRemovingAllCopies else { return ClutterRemovalPlan(items: unique, heldBack: []) }
-
         var held = Set<String>()
         var heldBack: [ItemFailure] = []
+        var unique: [ScanItem] = []
+        for item in items where seen.insert(item.id).inserted {
+            if item.metadata[ClutterMetadataKey.set] != nil, let path = item.url?.standardizedFileURL.path,
+               !stillPresent(path) {
+                heldBack.append(ItemFailure(itemID: item.id, title: item.title, reason: changedReason))
+            } else {
+                unique.append(item)
+            }
+        }
+        guard !allowRemovingAllCopies else { return ClutterRemovalPlan(items: unique, heldBack: heldBack) }
+
         let bySet = Dictionary(grouping: unique.filter { $0.metadata[ClutterMetadataKey.set] != nil }) {
             $0.metadata[ClutterMetadataKey.set] ?? ""
         }
@@ -390,6 +402,17 @@ public enum ClutterRemovalPlanner {
                                         reason: "Kept so one copy remains"))
         }
         return ClutterRemovalPlan(items: unique.filter { !held.contains($0.id) }, heldBack: heldBack)
+    }
+
+    static let changedReason = "Changed or moved since the scan — scan again to compare it"
+
+    /// True when a file measured now is still the one the scan compared: same length and
+    /// same modification time. Folders and packages only need to exist (their size is a
+    /// sum that moves on its own). The one-second allowance covers dates that went through
+    /// a whole-second encoding.
+    public static func isUnchanged(_ scanned: ClutterFile, logicalSize: Int64, modified: Date) -> Bool {
+        if scanned.isFolder || scanned.isPackage { return true }
+        return scanned.logicalSize == logicalSize && abs(scanned.modified.timeIntervalSince(modified)) < 1
     }
 }
 

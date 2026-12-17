@@ -140,17 +140,16 @@ public final class ClutterEngine: CheckupContributor, GroupScanner, @unchecked S
     public func remove(_ items: [ScanItem], allowRemovingAllCopies: Bool,
                        progress: @escaping ProgressHandler) async -> RunOutcome {
         let settings = await currentSettings()
-        let (sets, keepers, sizes) = locked { () -> ([String: [String]], [String: String], [String: Int64]) in
+        let (sets, keepers, scanned) = locked { () -> ([String: [String]], [String: String], [String: ClutterFile]) in
             var sets = report?.setMembers ?? [:]
             var keepers = report?.preferredKeepers ?? [:]
-            var sizes: [String: Int64] = [:]
-            for (path, file) in report?.filesByPath ?? [:] { sizes[path] = file.logicalSize }
+            var scanned = report?.filesByPath ?? [:]
             for group in checkupDuplicates {
                 sets[group.id] = group.files.map(\.path)
                 keepers[group.id] = group.keeperPath
-                for file in group.files { sizes[file.path] = file.logicalSize }
+                for file in group.files { scanned[file.path] = file }
             }
-            return (sets, keepers, sizes)
+            return (sets, keepers, scanned)
         }
         // Trash only: Clutter lists personal files, never regenerable junk.
         let trashable = items.map { item -> ScanItem in
@@ -160,9 +159,12 @@ public final class ClutterEngine: CheckupContributor, GroupScanner, @unchecked S
         }
         let plan = ClutterRemovalPlanner.plan(trashable, sets: sets, preferredKeepers: keepers,
                                               allowRemovingAllCopies: allowRemovingAllCopies) { path in
+            // A copy edited in place since the scan (same path, same inode) is no longer
+            // known to be identical to the others: it neither goes nor counts as the
+            // surviving copy.
             guard let entry = FileWalker.entry(at: path) else { return false }
-            if let size = sizes[path], !entry.isDirectory { return entry.logicalSize == size }
-            return true
+            guard let file = scanned[path], !entry.isDirectory else { return true }
+            return ClutterRemovalPlanner.isUnchanged(file, logicalSize: entry.logicalSize, modified: entry.modified)
         }
         var outcome = await FileRemover.shared.dispose(plan.items, module: module, settings: settings,
                                                        progress: progress)

@@ -29,13 +29,18 @@ extension ProtectionEngine {
         for plan in plans {
             if plan.kind == .cronJob, plan.cronLine != nil {
                 cronPlans.append(plan)
-            } else if plan.isLaunchJob {
+            } else if plan.isLaunchJob, !(plan.primaryPath.map { settings.isIgnored(path: $0) } ?? false) {
                 filePlans.append(plan)
             } else if let note = plan.manualNote {
                 failures.append(ItemFailure(itemID: plan.itemID, title: plan.title, reason: note))
             } else if plan.primaryPath == nil {
                 failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
                                             reason: "There's no file Spruce can remove for this item."))
+            } else if let path = plan.primaryPath, settings.isIgnored(path: path) {
+                // Checked before anything runs: an ignored startup job must not be stopped
+                // or switched off either, even though its file would be refused later.
+                failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
+                                            reason: "It's on your ignore list, so Spruce left it alone."))
             } else {
                 filePlans.append(plan)
             }
@@ -202,8 +207,9 @@ extension ProtectionEngine {
         if !cronPlans.isEmpty {
             progress(ScanProgress(fraction: 0.94, message: "Updating your scheduled jobs…"))
             let lines = Set(cronPlans.compactMap(\.cronLine))
-            if let current = await Self.readCrontab() {
-                let updated = ProtectionCron.removing(lines, from: current)
+            let listing = await Shell.run("/usr/bin/crontab", ["-l"], timeout: 10)
+            if listing.status == 0 {
+                let updated = ProtectionCron.removing(lines, from: listing.stdout)
                 let result = await ProtectionMac.run("/usr/bin/crontab", ["-"], input: Data(updated.utf8))
                 if result.status == 0 {
                     removed.append(contentsOf: cronPlans.map(\.itemID))
@@ -216,9 +222,16 @@ extension ProtectionEngine {
                         failures.append(ItemFailure(itemID: plan.itemID, title: plan.title, reason: reason))
                     }
                 }
-            } else {
+            } else if ProtectionCron.isEmptyCrontabMessage(listing.stderr + listing.stdout) {
                 // No crontab any more: the jobs are already gone.
                 removed.append(contentsOf: cronPlans.map(\.itemID))
+            } else {
+                // Unreadable (timed out, denied…) is not the same as empty: the job may
+                // still be installed, so it is never reported as removed.
+                for plan in cronPlans {
+                    failures.append(ItemFailure(itemID: plan.itemID, title: plan.title,
+                                                reason: "Your crontab couldn't be read, so this job may still be installed."))
+                }
             }
         }
 
