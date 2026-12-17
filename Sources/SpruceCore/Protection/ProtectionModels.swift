@@ -263,11 +263,12 @@ public struct ProtectionSigningInfo: Codable, Sendable, Hashable {
         /// Not code (data file) or could not be evaluated.
         case unknown
         case unsigned
-        /// Signed without an identity (ad-hoc / linker-signed).
+        /// Signed without an identity Apple vouches for: ad-hoc, linker-signed, or with a
+        /// certificate that does not chain to Apple (self-signed).
         case adHoc
         /// A signature exists but does not validate (modified after signing).
         case invalid
-        /// Valid signature from a developer identity.
+        /// Valid signature from a developer identity whose certificate chains to Apple.
         case signed
         /// Valid signature anchored to Apple (system or Apple apps).
         case apple

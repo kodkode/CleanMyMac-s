@@ -86,6 +86,28 @@ final class ProtectionModelTests: XCTestCase {
         XCTAssertTrue(ProtectionCron.isEmptyCrontabMessage("crontab: no crontab for tester"))
     }
 
+    func testCronEditKeepsBytesThatAreNotUTF8() {
+        // A Latin-1 "é" (0xE9) in a comment and in a kept job, plus a flagged job that itself
+        // holds an invalid byte: the scan saw it with U+FFFD in its place.
+        var bytes = Data("# caf".utf8) + Data([0xE9]) + Data("\n".utf8)
+        bytes += Data("0 9 * * * echo ".utf8) + Data([0xE9]) + Data("\n".utf8)
+        bytes += Data("@reboot /tmp/x".utf8) + Data([0xFF]) + Data(".sh\n".utf8)
+        let flagged = ProtectionCron.entries(in: String(decoding: bytes, as: UTF8.self))
+            .first { $0.schedule == "@reboot" }!.line
+        XCTAssertTrue(flagged.contains("\u{FFFD}"))
+
+        let edited = ProtectionCron.removing([flagged], fromBytes: bytes)
+        var expected = Data("# caf".utf8) + Data([0xE9]) + Data("\n".utf8)
+        expected += Data("0 9 * * * echo ".utf8) + Data([0xE9]) + Data("\n".utf8)
+        XCTAssertEqual(edited, expected)
+
+        // Same result as the text edit for plain UTF-8, trailing newline included.
+        let text = "a b c d e f\n@reboot /tmp/x.sh\nlast line without newline"
+        XCTAssertEqual(ProtectionCron.removing(["@reboot /tmp/x.sh"], fromBytes: Data(text.utf8)),
+                       Data(ProtectionCron.removing(["@reboot /tmp/x.sh"], from: text).utf8))
+        XCTAssertEqual(ProtectionCron.removing(["only"], fromBytes: Data("only\n".utf8)), Data())
+    }
+
     func testAppleSecurityParsers() {
         XCTAssertEqual(ProtectionAppleSecurityParser.gatekeeperEnabled("assessments enabled\n"), true)
         XCTAssertEqual(ProtectionAppleSecurityParser.gatekeeperEnabled("assessments disabled"), false)

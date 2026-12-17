@@ -418,9 +418,17 @@ public enum Shell {
 
     static func run(_ executable: String, _ arguments: [String], environment: [String: String]?,
                     timeout: TimeInterval) async -> Result {
+        let raw = await runRaw(executable, arguments, environment: environment, timeout: timeout)
+        return Result(status: raw.status, stdout: String(decoding: raw.stdout, as: UTF8.self), stderr: raw.stderr)
+    }
+
+    /// Like `run`, with standard output as the exact bytes the tool wrote, for output that is
+    /// edited and written back (decoding it as UTF-8 would replace bytes that aren't).
+    static func runRaw(_ executable: String, _ arguments: [String], environment: [String: String]? = nil,
+                       timeout: TimeInterval) async -> (status: Int32, stdout: Data, stderr: String) {
         let output = ShellOutputCollector()
         let result = await PerformanceStreamingShell.run(executable, arguments, environment: environment,
                                                          timeout: timeout) { output.append($0) }
-        return Result(status: result.status, stdout: String(decoding: output.data, as: UTF8.self), stderr: result.stderr)
+        return (result.status, output.data, result.stderr)
     }
 }

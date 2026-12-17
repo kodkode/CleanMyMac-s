@@ -207,10 +207,12 @@ extension ProtectionEngine {
         if !cronPlans.isEmpty {
             progress(ScanProgress(fraction: 0.94, message: "Updating your scheduled jobs…"))
             let lines = Set(cronPlans.compactMap(\.cronLine))
-            let listing = await Shell.run("/usr/bin/crontab", ["-l"], timeout: 10)
+            // Edited as bytes: bytes that aren't UTF-8 are written back exactly as they were.
+            let raw = await Shell.runRaw("/usr/bin/crontab", ["-l"], timeout: 10)
+            let listing = (status: raw.status, stdout: String(decoding: raw.stdout, as: UTF8.self), stderr: raw.stderr)
             if listing.status == 0 {
-                let updated = ProtectionCron.removing(lines, from: listing.stdout)
-                let result = await ProtectionMac.run("/usr/bin/crontab", ["-"], input: Data(updated.utf8))
+                let updated = ProtectionCron.removing(lines, fromBytes: raw.stdout)
+                let result = await ProtectionMac.run("/usr/bin/crontab", ["-"], input: updated)
                 if result.status == 0 {
                     removed.append(contentsOf: cronPlans.map(\.itemID))
                     for line in lines {

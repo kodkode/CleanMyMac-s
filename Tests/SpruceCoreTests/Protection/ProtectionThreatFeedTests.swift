@@ -338,6 +338,11 @@ final class ProtectionThreatFeedTests: XCTestCase {
         XCTAssertTrue(ProtectionThreatFeed.isAllowedDownloadURL(ProtectionThreatFeed.rulesURL))
         XCTAssertFalse(ProtectionThreatFeed.isAllowedDownloadURL(URL(string: "http://raw.githubusercontent.com/x")!))
         XCTAssertFalse(ProtectionThreatFeed.isAllowedDownloadURL(URL(fileURLWithPath: "/tmp/feed.json")))
+        // A redirect to any other host is refused, look-alikes included.
+        XCTAssertFalse(ProtectionThreatFeed.isAllowedDownloadURL(URL(string: "https://example.com/feed.json")!))
+        XCTAssertFalse(ProtectionThreatFeed.isAllowedDownloadURL(URL(string: "https://raw.githubusercontent.com.example.com/x")!))
+        XCTAssertFalse(ProtectionThreatFeed.isAllowedDownloadURL(URL(string: "https://evil@raw.githubusercontent.com/x")!))
+        XCTAssertTrue(ProtectionThreatFeed.isAllowedDownloadURL(URL(string: "https://RAW.githubusercontent.com/other/path")!))
     }
 
     /// The list must come from this repository under its current name: an old name only

@@ -49,6 +49,24 @@ public enum ProtectionCron {
         return output
     }
 
+    /// The crontab's bytes with every line in `remove` taken out, everything else kept byte
+    /// for byte. A line matches when its text, read the way the scan read it (UTF-8 with
+    /// unreadable bytes replaced), is in `remove`; lines are never re-encoded, so a crontab
+    /// holding bytes that aren't UTF-8 keeps them. The result ends with a newline unless empty.
+    public static func removing(_ remove: Set<String>, fromBytes data: Data) -> Data {
+        let lines = data.split(separator: 0x0A, omittingEmptySubsequences: false)
+        var output = Data()
+        output.reserveCapacity(data.count)
+        var first = true
+        for line in lines where !remove.contains(String(decoding: line, as: UTF8.self)) {
+            if !first { output.append(0x0A) }
+            output.append(contentsOf: line)
+            first = false
+        }
+        if !output.isEmpty && output.last != 0x0A { output.append(0x0A) }
+        return output
+    }
+
     /// Text `crontab -l` prints when the user has no crontab.
     public static func isEmptyCrontabMessage(_ text: String) -> Bool {
         text.lowercased().contains("no crontab for")

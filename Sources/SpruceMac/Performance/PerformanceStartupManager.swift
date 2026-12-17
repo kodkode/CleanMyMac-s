@@ -501,27 +501,41 @@ extension PerformanceEngine {
         return (ok, failures)
     }
 
-    /// Moves plists to the Trash via `FileRemover` (launch-item permission only). When a file
-    /// can't be moved (owned by the system), the job is switched off so it stays stopped.
+    /// Moves plists to the Trash via `FileRemover` (launch-item permission only). Plists in
+    /// /Library (daemons, agents for all users) are owned by root, so those may ask for the
+    /// administrator, once for all of them; the user's own agents never do. When a file still
+    /// can't be moved, the job is switched off so it stays stopped.
     private func trashPlists(_ items: [PerformanceStartupItem],
                              settings: SpruceSettings) async -> (succeeded: [String], failures: [ItemFailure]) {
         guard !items.isEmpty else { return ([], []) }
         var byPath: [String: PerformanceStartupItem] = [:]
-        var scanItems: [ScanItem] = []
+        var ownFiles: [ScanItem] = []
+        var rootFiles: [ScanItem] = []
         for item in items {
             guard let plistPath = item.plistPath else { continue }
             let url = URL(fileURLWithPath: plistPath)
             let scanItem = ScanItem.file(url, size: PerformanceSystemProbe.fileSize(plistPath), safety: .review,
                                          deletion: .trash, title: item.name)
             byPath[scanItem.id] = item
-            scanItems.append(scanItem)
+            if item.kind == .systemDaemon || item.kind == .globalAgent {
+                rootFiles.append(scanItem)
+            } else {
+                ownFiles.append(scanItem)
+            }
         }
-        let outcome = await FileRemover.shared.dispose(scanItems, module: .performance, options: .allowLaunchItems,
-                                                       settings: settings)
-        var succeeded = outcome.removedItemIDs.compactMap { byPath[$0]?.id }
+        var outcomes: [RunOutcome] = []
+        if !ownFiles.isEmpty {
+            outcomes.append(await FileRemover.shared.dispose(ownFiles, module: .performance, options: .allowLaunchItems,
+                                                             settings: settings))
+        }
+        if !rootFiles.isEmpty {
+            outcomes.append(await FileRemover.shared.dispose(rootFiles, module: .performance, options: .allowLaunchItems,
+                                                             settings: settings, escalate: true))
+        }
+        var succeeded = outcomes.flatMap(\.removedItemIDs).compactMap { byPath[$0]?.id }
         var failures: [ItemFailure] = []
         var keepOff: [(item: PerformanceStartupItem, reason: String)] = []
-        for failure in outcome.failures {
+        for failure in outcomes.flatMap(\.failures) {
             guard let item = byPath[failure.itemID] else { continue }
             if item.kind == .systemDaemon {
                 // Already booted out and disabled as administrator.
