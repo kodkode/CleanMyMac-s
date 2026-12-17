@@ -247,6 +247,16 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(g.children.isEmpty)
     }
 
+    func testMalformedIgnoreEntriesMatchNothing() {
+        var s = SpruceSettings()
+        s.ignoredPaths = ["", "/", "relative/folder", "  "]
+        XCTAssertFalse(s.isIgnored(path: "/Users/test/Documents/report.pdf"))
+        XCTAssertFalse(s.isIgnored(path: "/Library/LaunchAgents/com.evil.plist"))
+        XCTAssertNil(s.ignoredPath(inside: "/Users/test", exists: { _ in true }))
+        s.ignoredPaths.append("/Users/test/Documents")
+        XCTAssertTrue(s.isIgnored(path: "/Users/test/Documents/report.pdf"), "valid entries still work beside bad ones")
+    }
+
     func testSettingsIgnoreList() {
         var s = SpruceSettings()
         s.ignoredPaths = ["/Users/test/Library/Caches/com.keep.me"]

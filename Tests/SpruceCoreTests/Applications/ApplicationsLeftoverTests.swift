@@ -52,6 +52,18 @@ final class ApplicationsLeftoverTests: XCTestCase {
         XCTAssertTrue(byName["com.knoll.maestro.plist"]?.isResetPreselected ?? false)
     }
 
+    func testAppNamedLikeAnAppleDataFolderNeverClaimsIt() {
+        let tree = ApplicationsTempTree()
+        let app = tree.dir("Applications/MobileSync.app")
+        tree.dir("home/Library/Application Support/MobileSync/Backup/00008110-001")
+        tree.dir("home/Library/Caches/MobileSync")
+        tree.dir("home/Library/Application Support/com.example.mobilesync")
+        let identity = ApplicationsAppIdentity(bundleID: "com.example.mobilesync", bundlePath: app, names: ["MobileSync"],
+                                               executableName: "MobileSync", teamID: "ABCDE12345")
+        let names = Set(matcher(tree).candidates(for: identity).map { ($0.path as NSString).lastPathComponent })
+        XCTAssertEqual(names, ["com.example.mobilesync"], "iPhone backups live in MobileSync: name matching must not claim it")
+    }
+
     func testVendorFolderChildrenMatch() {
         let tree = ApplicationsTempTree()
         let app = tree.dir("Applications/Google Chrome.app")

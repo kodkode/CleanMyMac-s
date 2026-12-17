@@ -55,13 +55,12 @@ Never edit another module's folders.
 * `SpruceMac/Shared` — `FileRemover.shared.dispose(...)` (**the only way to delete
   files**), `PrivilegedRunner` (fixed admin commands, `removePaths`), `Shell.run`,
   `Permissions`, `Notifier`, `SettingsStore.shared`, `HistoryStore.shared`.
-* `PrivilegedRunner.run([Invocation])` — allowlisted root executables with quoted args
-  (launchctl, tmutil, sfltool, profiles, mdutil, killall, kill, purge, dscacheutil,
-  pkgutil, log, tccutil). Each executable also has an argument validator
-  (`PrivilegedRunner.refusal(for:)`): launchctl job verbs only and never a job macOS ships,
-  `tccutil reset <Service> <bundle id>` only, read-only verbs for profiles/log/pkgutil
-  (plus `pkgutil --forget <non-Apple id>`), restartable daemons only for killall. Anything
-  else throws before the prompt. Need another executable or verb? Ask the integrator.
+* `PrivilegedRunner.run([Invocation])` — allowlisted root executables with quoted args.
+  The allowlist holds only what the app calls: `/bin/launchctl`. Its argument validator
+  (`PrivilegedRunner.refusal(for:)`) lets through job verbs only, never a job macOS ships
+  and never a plist in `/System`. Anything else throws before the prompt. Need another
+  executable or verb? Add it to `allowedExecutables` with its own validator in the same
+  change as the code that calls it, and ask the integrator.
 * `CategoryDescriptor` (Models.swift). The Cleanup module must provide
   `public enum CleanupCatalog { public static var categories: [CategoryDescriptor] }`
   in `Sources/SpruceCore/Cleanup/`; Settings uses it.

@@ -62,13 +62,10 @@ public final class PrivilegedRunner: @unchecked Sendable {
     }
 
     /// Executables that may be run as root with caller-supplied arguments. Each one also
-    /// has an argument validator (`refusal(for:)`) that only lets its harmless or
-    /// intended verbs through.
-    public static let allowedExecutables: Set<String> = [
-        "/bin/launchctl", "/usr/bin/tmutil", "/usr/sbin/sfltool", "/usr/bin/profiles",
-        "/usr/bin/mdutil", "/usr/bin/killall", "/bin/kill", "/usr/sbin/purge",
-        "/usr/bin/dscacheutil", "/usr/bin/pkgutil", "/usr/bin/log", "/usr/bin/tccutil",
-    ]
+    /// has an argument validator (`refusal(for:)`) that only lets its intended verbs
+    /// through. Kept to what the app actually calls: every entry is root surface, so add
+    /// a tool (and its validator) only together with the code that needs it.
+    public static let allowedExecutables: Set<String> = ["/bin/launchctl"]
 
     /// One root command invocation.
     public struct Invocation: Sendable {
@@ -324,33 +321,9 @@ public final class PrivilegedRunner: @unchecked Sendable {
             return "Invalid argument for \(tool)"
         }
         let refused = "\((tool as NSString).lastPathComponent) \(args.joined(separator: " ")) is not allowed as administrator"
-        let verb = args.first ?? ""
         switch tool {
         case "/bin/launchctl":
             return launchctlRefusal(args).map { "\(refused): \($0)" }
-        case "/usr/bin/tmutil":
-            return ["thinlocalsnapshots", "deletelocalsnapshots", "listlocalsnapshots", "listlocalsnapshotdates"]
-                .contains(verb) ? nil : refused
-        case "/usr/sbin/sfltool":
-            return args == ["dumpbtm"] ? nil : refused
-        case "/usr/bin/profiles":
-            return ["list", "show", "status"].contains(verb) ? nil : refused
-        case "/usr/bin/mdutil":
-            return mdutilAllowed(args) ? nil : refused
-        case "/usr/bin/killall":
-            return killallAllowed(args) ? nil : refused
-        case "/bin/kill":
-            return killAllowed(args) ? nil : refused
-        case "/usr/sbin/purge":
-            return args.isEmpty ? nil : refused
-        case "/usr/bin/dscacheutil":
-            return args == ["-flushcache"] ? nil : refused
-        case "/usr/bin/pkgutil":
-            return pkgutilAllowed(args) ? nil : refused
-        case "/usr/bin/log":
-            return ["show", "stats"].contains(verb) ? nil : refused
-        case "/usr/bin/tccutil":
-            return tccutilAllowed(args) ? nil : refused
         default:
             return refused
         }
@@ -403,54 +376,6 @@ public final class PrivilegedRunner: @unchecked Sendable {
             }
         }
         return nil
-    }
-
-    private static func mdutilAllowed(_ args: [String]) -> Bool {
-        guard let flag = args.first, let volume = args.last, volume.hasPrefix("/") else { return false }
-        switch flag {
-        case "-s", "-E": return args.count == 2
-        case "-i": return args.count == 3 && (args[1] == "on" || args[1] == "off")
-        default: return false
-        }
-    }
-
-    private static let signalFlags: Set<String> = ["-HUP", "-TERM", "-INT", "-KILL", "-1", "-2", "-9", "-15"]
-
-    private static func killallAllowed(_ args: [String]) -> Bool {
-        let restartable: Set<String> = ["mDNSResponder", "mDNSResponderHelper", "Dock", "Finder", "SystemUIServer",
-                                        "cfprefsd", "coreaudiod", "iconservicesagent", "iconservicesd", "quicklookd",
-                                        "QuickLookUIService", "lsd", "fontd"]
-        var rest = args[...]
-        if let first = rest.first, signalFlags.contains(first) { rest = rest.dropFirst() }
-        return rest.count == 1 && restartable.contains(rest.first!)
-    }
-
-    private static func killAllowed(_ args: [String]) -> Bool {
-        var rest = args[...]
-        if let first = rest.first, signalFlags.contains(first) { rest = rest.dropFirst() }
-        let own = Int32(ProcessInfo.processInfo.processIdentifier)
-        return !rest.isEmpty && rest.allSatisfy { arg in
-            guard let pid = Int32(arg) else { return false }
-            return pid > 1 && pid != own
-        }
-    }
-
-    private static func pkgutilAllowed(_ args: [String]) -> Bool {
-        guard let verb = args.first else { return false }
-        if verb == "--forget" {
-            return args.count == 2 && isLabel(args[1]) && !args[1].lowercased().hasPrefix("com.apple.")
-        }
-        return ["--pkgs", "--pkg-info", "--pkg-info-plist", "--files", "--export-plist"].contains(verb)
-    }
-
-    /// Only `tccutil reset <Service> <bundle id>` for one third-party app; never a blanket reset.
-    private static func tccutilAllowed(_ args: [String]) -> Bool {
-        guard args.count == 3, args[0] == "reset" else { return false }
-        let service = args[1]
-        let bundleID = args[2]
-        return !service.isEmpty && service.lowercased() != "all"
-            && service.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
-            && isLabel(bundleID) && !bundleID.lowercased().hasPrefix("com.apple.")
     }
 
     // MARK: Running

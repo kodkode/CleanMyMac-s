@@ -301,6 +301,10 @@ public struct ActivityLogLine: Identifiable, Equatable, Sendable {
     /// True for successful operations.
     public var isSuccess: Bool { result == "ok" }
 
+    /// One parser for every line: creating a formatter is far costlier than using one, and
+    /// a log is read a few thousand lines at a time. ISO8601DateFormatter is thread-safe.
+    private static let dateParser = ISO8601DateFormatter()
+
     /// Parses one log line; lines that don't have the expected shape are kept as detail text.
     public static func parse(_ line: String, id: Int) -> ActivityLogLine {
         let fields = line.split(separator: "\t", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
@@ -308,8 +312,7 @@ public struct ActivityLogLine: Identifiable, Equatable, Sendable {
             return ActivityLogLine(id: id, date: nil, dateText: "", module: "", action: "", result: "",
                                    bytes: 0, detail: line)
         }
-        let formatter = ISO8601DateFormatter()
-        return ActivityLogLine(id: id, date: formatter.date(from: fields[0]), dateText: fields[0], module: fields[1],
+        return ActivityLogLine(id: id, date: dateParser.date(from: fields[0]), dateText: fields[0], module: fields[1],
                                action: fields[2], result: fields[3], bytes: Int64(fields[4]) ?? 0, detail: fields[5])
     }
 
