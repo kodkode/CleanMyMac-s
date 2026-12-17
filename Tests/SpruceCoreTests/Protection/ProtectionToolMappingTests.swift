@@ -152,6 +152,26 @@ final class ProtectionToolMappingTests: XCTestCase {
         XCTAssertEqual(added, ["Com.Apple.Other.plist", "com.apple.thing.plist", "com.evil.agent.plist"])
     }
 
+    func testLaunchWatchReportsReplacedOrRewrittenPlists() {
+        typealias Stamp = ProtectionLaunchWatch.Stamp
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let previous: [String: Stamp] = [
+            "com.vendor.updater.plist": Stamp(inode: 10, size: 400, modified: t),
+            "com.vendor.sync.plist": Stamp(inode: 11, size: 300, modified: t),
+            "com.vendor.same.plist": Stamp(inode: 12, size: 200, modified: t),
+            ".hidden.plist": Stamp(inode: 13, size: 1, modified: t),
+        ]
+        let current: [String: Stamp] = [
+            "com.vendor.updater.plist": Stamp(inode: 99, size: 400, modified: t),        // atomically replaced
+            "com.vendor.sync.plist": Stamp(inode: 11, size: 300, modified: t + 60),      // rewritten in place
+            "com.vendor.same.plist": Stamp(inode: 12, size: 200, modified: t),           // untouched
+            ".hidden.plist": Stamp(inode: 13, size: 2, modified: t + 60),                // hidden: ignored
+            "com.new.agent.plist": Stamp(inode: 14, size: 1, modified: t),               // new: addedItems' job
+        ]
+        XCTAssertEqual(ProtectionLaunchWatch.changedItems(previous: previous, current: current),
+                       ["com.vendor.sync.plist", "com.vendor.updater.plist"])
+    }
+
     func testRealtimeEventText() {
         let plain = ProtectionRealtimeEvent(path: "/Users/me/Library/LaunchAgents/com.vendor.sync.plist",
                                             label: "com.vendor.sync", domain: .user, kind: .launchAgent, finding: nil)

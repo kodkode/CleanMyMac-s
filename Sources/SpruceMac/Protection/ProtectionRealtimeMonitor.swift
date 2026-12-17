@@ -34,7 +34,9 @@ public final class ProtectionRealtimeMonitor: @unchecked Sendable {
 
     // Confined to `queue`.
     private var sources: [String: DispatchSourceFileSystemObject] = [:]
-    private var snapshots: [String: Set<String>] = [:]
+    /// Folder path → entry name → the file's identity, so a replaced or rewritten plist
+    /// is noticed as well as a new one.
+    private var snapshots: [String: [String: ProtectionLaunchWatch.Stamp]] = [:]
     /// New apps whose Info.plist hasn't appeared yet (still being copied): path → (folder, checks so far).
     private var pendingApps: [String: (folder: Folder, attempts: Int)] = [:]
     private var timer: DispatchSourceTimer?
@@ -152,20 +154,26 @@ public final class ProtectionRealtimeMonitor: @unchecked Sendable {
 
     private func check() {
         guard active else { return }
-        var added: [(Folder, String)] = []
+        // (folder, path, changed): `changed` is an existing plist that was replaced or rewritten.
+        var added: [(Folder, String, Bool)] = []
         var addedApps: [(Folder, String)] = pendingApps.map { ($0.value.folder, $0.key) }
         for folder in folders {
             if sources[folder.path] == nil { attach(folder) }
             let current = Self.listing(folder.path)
-            let previous = snapshots[folder.path] ?? []
+            let previous = snapshots[folder.path] ?? [:]
+            let currentNames = Set(current.keys)
+            let previousNames = Set(previous.keys)
             if folder.kind == .application {
-                for name in ProtectionLaunchWatch.addedApplications(previous: previous, current: current) {
+                for name in ProtectionLaunchWatch.addedApplications(previous: previousNames, current: currentNames) {
                     let path = folder.path + "/" + name
                     if pendingApps[path] == nil { addedApps.append((folder, path)) }
                 }
             } else {
-                for name in ProtectionLaunchWatch.addedItems(previous: previous, current: current) {
-                    added.append((folder, folder.path + "/" + name))
+                for name in ProtectionLaunchWatch.addedItems(previous: previousNames, current: currentNames) {
+                    added.append((folder, folder.path + "/" + name, false))
+                }
+                for name in ProtectionLaunchWatch.changedItems(previous: previous, current: current) {
+                    added.append((folder, folder.path + "/" + name, true))
                 }
             }
             snapshots[folder.path] = current
@@ -176,9 +184,12 @@ public final class ProtectionRealtimeMonitor: @unchecked Sendable {
         let scanner = ProtectionMalwareScanner(space: ProtectionPathSpace(home: home), catalog: inputs.catalog, probe: probe,
                                                ruleSources: inputs.ruleSources)
         let threshold = ProtectionScanDepth.balanced.heuristicThreshold
-        var newEvents = added.map { folder, path -> ProtectionRealtimeEvent in
+        var newEvents = added.compactMap { folder, path, changed -> ProtectionRealtimeEvent? in
             let item = ProtectionLaunchItem.parse(path: path, domain: folder.domain, kind: folder.kind, home: home)
             let finding = scanner.evaluateLaunchPlist(path: path, domain: folder.domain, kind: folder.kind, threshold: threshold)
+            // Updaters rewrite their own plists all the time: a changed one is only news
+            // when it now looks like a threat.
+            if changed && finding == nil { return nil }
             return ProtectionRealtimeEvent(path: path, label: item.label, domain: folder.domain, kind: folder.kind,
                                            finding: finding)
         }
@@ -211,8 +222,17 @@ public final class ProtectionRealtimeMonitor: @unchecked Sendable {
         }
     }
 
-    private static func listing(_ path: String) -> Set<String> {
-        Set((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [])
+    private static func listing(_ path: String) -> [String: ProtectionLaunchWatch.Stamp] {
+        var stamps: [String: ProtectionLaunchWatch.Stamp] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] {
+            if let entry = FileWalker.entry(at: path + "/" + name) {
+                stamps[name] = ProtectionLaunchWatch.Stamp(inode: entry.inode, size: entry.logicalSize, modified: entry.modified)
+            } else {
+                // Listed but gone a moment later: still counts as present, with no identity.
+                stamps[name] = ProtectionLaunchWatch.Stamp(inode: 0, size: -1, modified: .distantPast)
+            }
+        }
+        return stamps
     }
 
     // MARK: Delivery (main thread)
