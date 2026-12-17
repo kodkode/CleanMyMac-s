@@ -49,12 +49,10 @@ public enum ApplicationsMachO {
         }
     }
 
-    /// Reads the header of the file at `path` (nil when unreadable).
+    /// Reads the header of the file at `path` (nil when unreadable or not a regular file;
+    /// a named pipe is never waited on).
     public static func cpus(atPath path: String) -> [CPU]? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        // The throwing read: `readData(ofLength:)` raises an uncatchable exception on a read error.
-        guard let data = try? handle.read(upToCount: headerLength) else { return nil }
+        guard let data = ProtectionFileSniffer.readRegular(path, limit: headerLength) else { return nil }
         return cpus(fromHeader: data)
     }
 

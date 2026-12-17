@@ -1,13 +1,13 @@
 # Spruce audit — December 2026
 
 A review of the app for bugs, safety and room for improvement, in two passes, then a
-round fixing the open items. Branch: `claude/lucid-noether-csn66y`; the first two passes
+round fixing the open items, then a third pass over the code read only in part. Branch: `claude/lucid-noether-csn66y`; the first two passes
 were merged with pull request kodkode/CleanMyMac-s#3.
 
 ## How it was checked
 
-- `SpruceCore` was built and its tests run on Linux (Docker, Swift 6.1): **735 tests,
-  2 skipped, 0 failures** after the open-items round (721 before the audit; 14 added).
+- `SpruceCore` was built and its tests run on Linux (Docker, Swift 6.1): **738 tests,
+  2 skipped, 0 failures** after the third pass (721 before the audit; 17 added).
 - The YARA parser and evaluator were fuzzed with 1.2 million mutated rules: no crash or
   hang after the fix below.
 - `SpruceMac` and `Spruce` cannot be compiled on Linux. Changes there are validated
@@ -25,9 +25,12 @@ were merged with pull request kodkode/CleanMyMac-s#3.
   limits) plus fuzzing; Performance root/shell commands and the Mail database compaction;
   Monitor counter and formatting maths; the Cleanup catalog rules; a crash-construct sweep
   of Settings, Onboarding and Activity.
-- **Read only in part:** Monitor's C probes, the Applications catalog reader and Mach-O
-  parser, SpaceMap's scanner and layout, the CloudStorage scanner, the YARA regex engine
-  and parser (fuzzed, not read line by line), and most SwiftUI views.
+- **Third pass, the parts read only in part before:** the Monitor's Mach, IOKit, sysctl
+  and process probes; the Applications catalog reader and Mach-O parser; Space Map's
+  scanner and layout; the CloudStorage scanner; the YARA regex and hex matchers (stack
+  depth measured on a 512 KB thread); and a crash-construct sweep of the remaining SwiftUI
+  views (force unwraps, indexing, ranges, Double-to-Int conversions). SwiftUI layout and
+  behaviour were not reviewed screen by screen.
 
 ## Fixed
 
@@ -60,6 +63,8 @@ were merged with pull request kodkode/CleanMyMac-s#3.
 | 25 | Protection (real-time) | One notification per new item, even for an installer writing many at once. | Up to three findings (two plain items) alert one by one; a bigger burst gives one summary per kind, findings never folded into plain items. |
 | 26 | Performance (startup items) | Removing a daemon or an all-users agent stopped it as root, then tried to trash its root-owned plist as the user, so the file usually stayed. | Those plists are moved with the administrator (a second prompt after the stop); if that is declined, the job stays switched off as before. |
 | 27 | CI | Actions were pinned by tag. | Pinned by commit (`checkout` v4.4.0, `upload-artifact` v4.6.2, what `v4` pointed at). |
+| 28 | Applications, Performance, Clutter | Info.plist files, app executables and launch agents were opened with a plain blocking open. A named pipe in their place (`mkfifo ~/Library/LaunchAgents/x.plist`, or inside an app bundle) hung the Applications or startup-items scan for good, and Stop couldn't end it. Protection already guarded against this; these readers didn't. | They read through `ProtectionFileSniffer`'s regular-file reader; the installer reader, Cleanup's plist checks, the Homebrew cask reader and Clutter's hasher refuse anything that isn't a regular file when they open it. Reproduced first as a hung test. |
+| 29 | Activity | The month-over-month change trapped on a non-finite value, or on a change beyond `Int.max` percent. | Non-finite values show no change; the percentage is capped at a million. |
 
 ## Open — looked at, deliberately not changed
 
@@ -82,6 +87,25 @@ were merged with pull request kodkode/CleanMyMac-s#3.
   list is shared). Consistent with "ignore means ignore"; worth a sentence in the UI.
 
 ## Found sound
+
+Third pass:
+
+- **Monitor probes:** `host_processor_info`'s buffer is freed with the right size, IOKit
+  objects are released, Core Foundation objects are taken as retained only from Copy and
+  Create calls, `getifaddrs` is freed, `proc_listallpids` gets a byte size, and the host
+  port is taken once (`mach_host_self()` adds a reference per call). The formatters check
+  for non-finite values.
+- **Space Map scanner:** never follows symlinks or crosses devices, counts hard links
+  once, keeps all shared state under one lock, and Stop wakes every worker. `opendir`
+  can't hang on a pipe (it opens with `O_DIRECTORY`). The layout guards every division.
+- **CloudStorage scanner:** no links, one device, online-only folders counted but never
+  entered, ignore list applied.
+- **YARA matchers:** the regex matcher's step budget and 300-level recursion cap fit a
+  512 KB worker thread with room to spare (a test now pins this); hex strings allow at
+  most 64 jumps and alternatives, so their walker stays shallower.
+- **Mach-O parser:** bounds-checked; Java class files (same magic) are rejected.
+- **Leftovers:** an embedded helper claiming another app's bundle id can't take Apple's
+  files, and files another installed app also matches are marked shared.
 
 Second pass:
 

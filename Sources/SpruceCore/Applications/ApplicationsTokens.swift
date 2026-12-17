@@ -236,8 +236,10 @@ public enum ApplicationsTokens {
 
 /// Foundation-only property list reading (works on Linux for tests).
 public enum ApplicationsPlist {
+    /// Reads a regular file only, without ever waiting: a named pipe planted as an
+    /// Info.plist or a launch agent would otherwise hang the scan for good.
     public static func dictionary(atPath path: String) -> [String: Any]? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard let data = ProtectionFileSniffer.readRegular(path) else { return nil }
         return dictionary(from: data)
     }
 

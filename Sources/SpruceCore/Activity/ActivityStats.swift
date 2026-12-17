@@ -45,10 +45,13 @@ public enum ActivityDelta: Equatable, Sendable {
 
     /// Percentage change from `previous` to `current`.
     public static func percent(current: Double, previous: Double) -> ActivityDelta {
+        // NaN or infinity (a corrupt history value) would trap in the Int conversion below.
+        guard current.isFinite, previous.isFinite else { return .none }
         if current <= 0 && previous <= 0 { return .none }
         if previous <= 0 { return .new }
         let change = (current - previous) / previous * 100
-        let rounded = Int(change.rounded())
+        // Capped well inside Int: a tiny previous month can make the ratio astronomical.
+        let rounded = Int(min(max(change, -1_000_000), 1_000_000).rounded())
         if rounded == 0 { return .same }
         return rounded > 0 ? .up(rounded) : .down(-rounded)
     }

@@ -14,7 +14,7 @@ extension CleanupScanner {
 
     static func readPlist(_ path: String, maxBytes: Int64 = 8_000_000) -> Any? {
         guard let entry = FileWalker.entry(at: path), entry.isRegularFile, entry.logicalSize <= maxBytes,
-              let data = FileManager.default.contents(atPath: path) else { return nil }
+              let data = ProtectionFileSniffer.readRegular(path, limit: Int(maxBytes)) else { return nil }
         return try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
     }
 
@@ -52,7 +52,8 @@ extension CleanupScanner {
             if entry.logicalSize == 0 {
                 note = "This settings file is empty. The app creates a fresh one with default settings."
             } else {
-                guard entry.logicalSize <= 50_000_000, let data = FileManager.default.contents(atPath: path) else {
+                guard entry.logicalSize <= 50_000_000,
+                      let data = ProtectionFileSniffer.readRegular(path, limit: 50_000_000) else {
                     return nil
                 }
                 if (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) != nil { return nil }

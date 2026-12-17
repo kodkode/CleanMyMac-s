@@ -253,6 +253,31 @@ final class YaraRobustnessTests: XCTestCase {
         XCTAssertTrue(reason(long, "huge_text").contains("longer than 4096"), reason(long, "huge_text"))
     }
 
+    /// Scans run on dispatch worker threads, which get 512 KB of stack on macOS (tests run
+    /// on the 8 MB main thread). The deepest backtracking the matcher allows must fit there:
+    /// it needed under 256 KB in a debug build when this was written.
+    func testDeepestRegexBacktrackingFitsAWorkerThreadStack() throws {
+        let patterns = ["(a(a(a(a(a(a(a(a)*)*)*)*)*)*)*)*c", "(((((((((((((((a|b)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*c",
+                        "((a|b)(a|b))*c"]
+        let nodes = try patterns.map { try YaraRegexParser.parse(Array($0.utf8), caseless: false, dotAll: true) }
+        let input = [UInt8](repeating: UInt8(ascii: "a"), count: 4_000)
+        let results = YaraLockedResults()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            input.withUnsafeBufferPointer { buffer in
+                for node in nodes {
+                    let matcher = YaraRegexMatcher(data: buffer, wide: false, steps: 10_000_000)
+                    results.append(matcher.match(node, at: 0) == nil)
+                }
+            }
+            done.signal()
+        }
+        thread.stackSize = 512 * 1024
+        thread.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 60), .success)
+        XCTAssertEqual(results.values, [true, true, true], "no match (there is no c), and no crash")
+    }
+
     func testGarbageNeverCrashes() {
         let noise = YaraFixture.noise(20_000, seed: 7)
         let inputs = [
@@ -509,4 +534,12 @@ final class YaraRobustnessTests: XCTestCase {
         XCTAssertTrue(result.matches.isEmpty)
         XCTAssertTrue(result.notes.contains { $0.contains("too much work") }, "\(result.notes)")
     }
+}
+
+/// Collects results from the test's worker thread.
+private final class YaraLockedResults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Bool] = []
+    func append(_ value: Bool) { lock.lock(); storage.append(value); lock.unlock() }
+    var values: [Bool] { lock.lock(); defer { lock.unlock() }; return storage }
 }

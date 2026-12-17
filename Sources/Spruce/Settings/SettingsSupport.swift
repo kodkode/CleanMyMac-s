@@ -644,8 +644,8 @@ enum SettingsAppCatalog {
             guard let names = try? fm.contentsOfDirectory(atPath: root) else { continue }
             for name in names where name.lowercased().hasSuffix(".app") {
                 let path = (root as NSString).appendingPathComponent(name)
-                let plistURL = URL(fileURLWithPath: path).appendingPathComponent("Contents/Info.plist")
-                guard let info = NSDictionary(contentsOf: plistURL),
+                // Never waits on a named pipe planted as an Info.plist.
+                guard let info = ApplicationsPlist.dictionary(atPath: (path as NSString).appendingPathComponent("Contents/Info.plist")),
                       let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else { continue }
                 guard seen.insert(id.lowercased()).inserted else { continue }
                 var display = fm.displayName(atPath: path)

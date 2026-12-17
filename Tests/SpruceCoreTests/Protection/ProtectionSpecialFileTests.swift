@@ -62,6 +62,23 @@ final class ProtectionSpecialFileTests: XCTestCase {
         XCTAssertNil(info.bundleID)
     }
 
+    /// The Applications readers open app bundles, launch agents and downloads the same way.
+    func testApplicationsReadersNeverWaitOnANamedPipe() throws {
+        let plist = try pipe("/Applications/Trap.app/Contents/Info.plist")
+        XCTAssertNil(ApplicationsPlist.dictionary(atPath: plist))
+        let executable = try pipe("/Applications/Trap.app/Contents/MacOS/Trap")
+        XCTAssertNil(ApplicationsMachO.cpus(atPath: executable))
+        let agent = try pipe("~/Library/LaunchAgents/com.example.trap.plist")
+        XCTAssertNil(ApplicationsLaunchJob.read(atPath: agent))
+        let download = try pipe("~/Downloads/trap.zip")
+        XCTAssertNil(ApplicationsLocalFile.handle(forReading: download))
+        // Performance's startup items and app list, and Clutter's duplicate hashing.
+        XCTAssertFalse(PerformanceLaunchPlist.load(path: agent, home: fixture.home).isValid)
+        XCTAssertNil(PerformanceAppScanner.read(appAt: fixture.path("/Applications/Trap.app")))
+        XCTAssertNil(ClutterFileHasher.partialHash(path: download, size: 10))
+        XCTAssertNil(ClutterFileHasher.fullHash(path: download))
+    }
+
     func testRegularFilesAndLinksToThemStillRead() throws {
         let plist = try PropertyListSerialization.data(
             fromPropertyList: ["Label": "com.example.agent", "ProgramArguments": ["/bin/sh", "-c", "true"]],
