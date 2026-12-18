@@ -84,7 +84,9 @@ were merged with pull request kodkode/CleanMyMac-s#3.
 - **A launch job whose plist changed since the scan** is still stopped and disabled, then
   its file is refused. Right for real malware, wrong for a false positive. A product call.
 - **Ignoring a folder in Space Map also silences Protection alerts under it** (the ignore
-  list is shared). Consistent with "ignore means ignore"; worth a sentence in the UI.
+  list is shared). Consistent with "ignore means ignore", so the list stays shared. Space
+  Map's "Never Offer for Removal…" now asks first and says that Protection won't report
+  threats there, and Settings › Ignore List says the same under Files & Folders.
 
 ## Found sound
 

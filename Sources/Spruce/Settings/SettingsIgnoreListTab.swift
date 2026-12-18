@@ -138,6 +138,8 @@ private struct SettingsIgnoredPathsSection: View {
             .controlSize(.small)
         } header: {
             SettingsSectionHeader(title: "Files & Folders", trailing: countText(store.settings.ignoredPaths.count))
+        } footer: {
+            Text("An ignored folder covers everything inside it, in every scan. Protection doesn't report threats there either.")
         }
     }
 

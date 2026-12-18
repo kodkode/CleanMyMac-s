@@ -293,7 +293,7 @@ struct SpaceMapNodeMenu: View {
         }
         if node.isReal && node.parent != nil {
             Divider()
-            Button("Never Offer for Removal") { screen.ignore(node) }
+            Button("Never Offer for Removal…") { screen.requestIgnore(node) }
         }
     }
 }
